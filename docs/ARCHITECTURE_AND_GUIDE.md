@@ -59,16 +59,23 @@ flowchart TB
 
 Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` (actualmente **solo en local**, rama `main`, listos para subir a GitHub).
 
-### Repo 1: `devops-platform-config` (Infraestructura y Plataforma reutilizable)
+### Repo 1: `devops-platform-config` — https://github.com/DEVSusana/devops-platform-config
+*(Infraestructura, Helm Chart genérico, runners y workflows reutilizables)*
 ```text
 devops-platform-config/
 ├── README.md
+├── .github/workflows/
+│   ├── reusable-python-ci.yml        # Workflow reutilizable (workflow_call): Gitleaks -> pytest -> Docker -> Trivy -> GHCR
+│   └── reusable-ai-review.yml        # Workflow reutilizable (workflow_call): revisión automática de PRs con ai-factory
 ├── kind/
 │   ├── cluster-config.yaml           # Define los 2 nodos (infra + apps) y mapeo de puertos 8080/8081
 │   └── create-cluster.sh             # Script idempotente para crear el clúster kind devops-lab
 ├── argocd/
-│   ├── values-infra.yaml             # Values de Helm para fijar ArgoCD al nodo infra y exponer NodePort 30080
+│   ├── values-infra.yaml             # Values de Helm: fija ArgoCD al nodo infra, NodePort 30080 y networkPolicy=false
 │   └── install-argocd.sh             # Instala/actualiza ArgoCD con Helm y muestra usuario y password
+├── runners/
+│   ├── values-runner-infra.yaml      # Config de Actions Runner Controller (ARC) fijado al nodo infra
+│   └── install-arc.sh                # Script para instalar runners de GitHub Actions dentro de tu nodo infra
 └── charts/
     └── generic-microservice/         # Helm Chart REUTILIZABLE para cualquier microservicio HTTP/FastAPI
         ├── Chart.yaml                # Metadatos y versión del chart (v0.1.0)
@@ -81,10 +88,16 @@ devops-platform-config/
             └── service.yaml          # Service ClusterIP o NodePort apuntando al puerto http (8000)
 ```
 
-### Repo 2: `diet-tracker-api` (Microservicio FastAPI + PWA)
+### Repo 2: `diet-tracker-api` — https://github.com/DEVSusana/diet-tracker-api
+*(Microservicio FastAPI + Gemini + Open Food Facts + PWA)*
 ```text
 diet-tracker-api/
 ├── README.md
+├── .agents/
+│   └── factory.json                  # Contrato de stack y reglas para tu orquestador ai-factory
+├── .github/workflows/
+│   ├── ci.yml                        # Llamador fino (15 líneas) -> usa reusable-python-ci.yml@main
+│   └── ai-review.yml                 # Llamador fino para PRs -> usa reusable-ai-review.yml@main
 ├── Dockerfile                        # Multi-stage reutilizable: builder -> test (pytest) -> runtime (non-root)
 ├── .dockerignore                     # Evita copiar .git, .env, .venv, cachés al contexto de build
 ├── .env.example                      # Plantilla de variables de entorno (SIN secretos reales)
@@ -111,15 +124,19 @@ diet-tracker-api/
     └── test_api.py                   # 8 tests automáticos con DI override (incluye CSP, SW, pan cristal, MIME)
 ```
 
-### Repo 3: `gitops-harness` (Orquestación GitOps y Documentación)
+### Repo 3: `gitops-harness` — https://github.com/DEVSusana/gitops-harness
+*(Orquestación GitOps vigilada por ArgoCD y Documentación)*
 ```text
 gitops-harness/
 ├── README.md                         # Índice principal del harness
+├── argocd/
+│   └── diet-tracker-api-dev.yaml     # ArgoCD Multi-Source Application (une Helm Chart + values de dev)
 ├── environments/
 │   └── dev/
-│       └── diet-tracker-api-values.yaml  # Valores concretos de diet-tracker-api para desplegar en dev (kind)
+│       └── diet-tracker-api-values.yaml  # Valores de dev apuntando a ghcr.io/devsusana/diet-tracker-api:latest
 └── docs/
-    └── ARCHITECTURE_AND_GUIDE.md     # Esta documentación maestra
+    ├── ARCHITECTURE_AND_GUIDE.md     # Esta documentación maestra
+    └── DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md  # Manual didáctico desde cero + 11 averías reales sin IA
 ```
 
 ---
@@ -160,6 +177,35 @@ gitops-harness/
   - Validación regex (`^\d{8,14}$`) en códigos de barras.
   - Escape HTML en la PWA (`escapeHtml`) para evitar XSS.
   - Prompt del sistema en Gemini con validación estricta de rangos numéricos en Pydantic (*clamping*).
+
+### 4.5. Cómo funciona el flujo automático CI/CD + GitOps (Fase 3)
+
+```mermaid
+sequenceDiagram
+    participant Dev as Tu Mac (git push)
+    participant API as diet-tracker-api (GitHub)
+    participant PLT as devops-platform-config (Reusable CI)
+    participant GHCR as GitHub Container Registry
+    participant ARGO as ArgoCD (Nodo infra)
+    participant APPS as Kubernetes (Nodo apps)
+
+    Dev->>API: git push a main
+    API->>PLT: Llama a reusable-python-ci.yml@main
+    PLT->>PLT: 1. Gitleaks (0 secretos)
+    PLT->>PLT: 2. docker build --target test (pytest)
+    PLT->>PLT: 3. docker build --target runtime (+ etiqueta OCI)
+    PLT->>PLT: 4. Trivy (falla si hay CVE HIGH/CRITICAL)
+    PLT->>GHCR: 5. Push ghcr.io/devsusana/diet-tracker-api:latest y :<sha>
+    ARGO->>PLT: Lee Helm Chart genérico (Source 1)
+    ARGO->>ARGO: Lee values de gitops-harness (Source 2)
+    ARGO->>APPS: Sincroniza Deployment (Synced + Healthy)
+    APPS->>GHCR: Descarga imagen latest en devops-lab-worker
+```
+
+- **Por qué `workflow_call` (reusable workflows):** si mañana creas 5 microservicios más, cada uno solo lleva un archivo `ci.yml` de 15 líneas que llama a `DEVSusana/devops-platform-config/.github/workflows/reusable-python-ci.yml@main`. Si mejoras Trivy o añades Sonar en el futuro, **lo cambias en 1 solo sitio** y se aplica a todos tus repos.
+- **Por qué la etiqueta OCI `org.opencontainers.image.source`:** vincula automáticamente la imagen en GHCR con el repositorio público `DEVSusana/diet-tracker-api`, permitiendo que `GITHUB_TOKEN` publique sin tokens manuales y que Kubernetes haga `pull` público.
+- **Por qué ArgoCD Multi-Source (`diet-tracker-api-dev.yaml`):** ArgoCD junta dos repositorios a la vez sin duplicar nada: el **Helm Chart genérico** de `devops-platform-config` + el archivo de **valores de entorno** de `gitops-harness`. Además tiene `prune: true` y `selfHeal: true` (si alguien borra o modifica un Service o Deployment a mano, ArgoCD lo repara solo).
+- **Runner propio en el nodo `infra` (ARC):** el script `devops-platform-config/runners/install-arc.sh` instala Actions Runner Controller fijado al nodo `infra` (`workload=infra`). Cuando quieras que los jobs de GitHub corran dentro de tu clúster en vez de en la nube de GitHub, solo ejecutas `GITHUB_PAT="tu_pat" ./runners/install-arc.sh` y cambias `runs_on: arc-devops-lab` en `ci.yml`.
 
 ---
 
@@ -275,20 +321,37 @@ trivy config /Users/susanacordobaserrano/devops-lab/diet-tracker-api
 trivy config /Users/susanacordobaserrano/devops-lab/devops-platform-config/charts/generic-microservice
 ```
 
-### F. Comandos de Git y Publicación en GitHub (`gh`)
+### F. Comandos de GitHub Actions, GHCR y ArgoCD (`gh` + `kubectl`)
 ```bash
-# Ver el estado y último commit de los 3 repos locales
+# Ver las últimas ejecuciones de CI en GitHub Actions
+gh run list -R DEVSusana/diet-tracker-api --limit 5
+
+# Seguir en directo la última ejecución de CI
+gh run watch -R DEVSusana/diet-tracker-api
+
+# Ver SOLO los logs de los pasos que fallaron en un run concreto
+gh run view <RUN_ID> -R DEVSusana/diet-tracker-api --log-failed
+
+# Ver estado de la aplicación GitOps en ArgoCD (debe salir Synced y Healthy)
+kubectl -n argocd get application diet-tracker-api-dev
+
+# Forzar refresco inmediato en ArgoCD tras cambiar algo en GitHub
+kubectl -n argocd annotate application diet-tracker-api-dev argocd.argoproj.io/refresh=hard --overwrite
+
+# Comprobar qué imagen exacta (de GHCR) y en qué nodo corre tu app
+kubectl -n apps get pods -o 'custom-columns=NAME:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName,IMAGE:.spec.containers[0].image'
+
+# (Opcional) Instalar el runner self-hosted de GitHub Actions dentro de tu nodo infra
+GITHUB_PAT="ghp_tu_token_con_scope_repo" /Users/susanacordobaserrano/devops-lab/devops-platform-config/runners/install-arc.sh
+```
+
+### G. Comandos de Git de los 3 Repositorios Locales
+```bash
+# Ver el estado y últimos commits de los 3 repos
 for repo in devops-platform-config diet-tracker-api gitops-harness; do
   echo "=== $repo ==="
   git -C "/Users/susanacordobaserrano/devops-lab/$repo" status -s
   git -C "/Users/susanacordobaserrano/devops-lab/$repo" log -3 --oneline
-done
-
-# Publicar los 3 repos en GitHub como públicos (cuando estés fuera de horario laboral)
-gh auth login
-for repo in devops-platform-config diet-tracker-api gitops-harness; do
-  cd "/Users/susanacordobaserrano/devops-lab/$repo"
-  gh repo create "$repo" --public --source=. --remote=origin --push
 done
 ```
 
