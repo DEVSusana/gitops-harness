@@ -18,8 +18,12 @@ nodeSelector:
 
 env:
   APP_NAME: diet-tracker-api
-  APP_VERSION: "0.1.0"
+  APP_VERSION: "0.2.0"
   DATABASE_PATH: /tmp/diet_tracker.db
   DAILY_CARB_LIMIT_G: "130.0"
   DAILY_GLYCEMIC_LOAD_LIMIT: "80.0"
   MEAL_CARB_LIMIT_G: "45.0"
+
+# Create this secret locally (never commit keys):
+# kubectl -n apps create secret generic diet-tracker-secrets --from-literal=GEMINI_API_KEY="TU_KEY"
+envFromSecret: diet-tracker-secrets
