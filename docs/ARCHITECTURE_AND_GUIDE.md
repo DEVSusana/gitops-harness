@@ -2,6 +2,8 @@
 
 Guía completa, de principio a fin, para entender **al dedillo** qué tienes montado hoy en tu Mac, cómo se conecta cada archivo, por qué se tomó cada decisión técnica y qué comandos necesitas dominar para operarlo, depurarlo y explicarlo en entrevistas.
 
+> **¿Quieres estudiar los fundamentos desde cero y tener un manual de averías para arreglar todo sin IA?** Lee también [DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md](./DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md).
+
 ---
 
 ## 1. Visión General: Qué Has Construido Hasta Ahora
@@ -91,18 +93,22 @@ diet-tracker-api/
 ├── app/
 │   ├── config.py                     # Carga settings desde variables de entorno (Pydantic Settings)
 │   ├── models.py                     # Esquemas Pydantic (comidas, análisis IA, alertas, resumen diario, barcode)
-│   ├── database.py                   # Capa SQLite (crear/listar/borrar comidas y resumen diario)
-│   ├── main.py                       # Endpoints FastAPI, validación MIME/5MB en fotos y servidor de PWA
+│   ├── repositories.py               # Protocol MealRepository (interfaz Clean Architecture para persistencia)
+│   ├── database.py                   # SQLiteMealRepository + provider get_meal_repository (FastAPI Depends)
+│   ├── main.py                       # Endpoints FastAPI, middleware CSP/OWASP, validación MIME/5MB y PWA
 │   ├── services/
 │   │   ├── nutrition.py              # Reglas deterministas: carbs netos, carga glucémica y alerta de pico
 │   │   ├── gemini_nutrition.py       # Cliente HTTP a Gemini API (JSON estructurado + anti-prompt-injection)
 │   │   └── openfoodfacts.py          # Cliente asíncrono a Open Food Facts v2 (sin API key)
 │   └── static/
-│       ├── index.html                # PWA editorial: entrada natural, foto, banner de alerta e historial
+│       ├── index.html                # PWA editorial (0 inline scripts / 0 onclick, CSP estricta)
 │       ├── styles.css                # Sistema de diseño neutro clonado de devsusana-portfolio (claro/oscuro)
+│       ├── app.js                    # Lógica cliente separada (fetch API, alertas, tema y registro de SW)
+│       ├── sw.js                     # Service Worker para caché de shell e instalabilidad PWA
+│       ├── icon.svg                  # Icono vectorial de la PWA
 │       └── manifest.json             # Manifiesto PWA instalable en Android
 └── tests/
-    └── test_api.py                   # 8 tests automáticos (health, PWA, semáforo, pan cristal, 503, MIME, barcode)
+    └── test_api.py                   # 8 tests automáticos con DI override (incluye CSP, SW, pan cristal, MIME)
 ```
 
 ### Repo 3: `gitops-harness` (Orquestación GitOps y Documentación)

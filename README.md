@@ -2,7 +2,9 @@
 
 GitOps orchestrator repository watched by **ArgoCD**.
 
-> **Documentación completa paso a paso (arquitectura, decisiones, comandos y progreso):** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+> **Documentación completa:**
+> - **Arquitectura y Chuleta de Comandos:** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+> - **Manual Didáctico y Guía de Supervivencia (Sin IA):** [docs/DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md](docs/DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md)
 
 ## Role in the 3-Repo Architecture
 
