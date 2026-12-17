@@ -1,0 +1,33 @@
+# ArgoCD Multi-Source Application (GitOps CD)
+# Combines:
+#   1. Reusable generic Helm Chart from DEVSusana/devops-platform-config
+#   2. Environment-specific values from DEVSusana/gitops-harness
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: diet-tracker-api-dev
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/DEVSusana/devops-platform-config.git
+      targetRevision: main
+      path: charts/generic-microservice
+      helm:
+        releaseName: diet-tracker-api
+        valueFiles:
+          - $values/environments/dev/diet-tracker-api-values.yaml
+    - repoURL: https://github.com/DEVSusana/gitops-harness.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

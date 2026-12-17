@@ -1,10 +1,10 @@
-# Environment values for diet-tracker-api in local kind cluster (dev)
+# Environment values for diet-tracker-api in local kind cluster (dev) — managed by ArgoCD
 replicaCount: 1
 
 image:
-  repository: diet-tracker-api
-  tag: "dev"
-  pullPolicy: IfNotPresent
+  repository: ghcr.io/devsusana/diet-tracker-api
+  tag: "latest"
+  pullPolicy: Always
 
 service:
   type: NodePort
