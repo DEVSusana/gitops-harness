@@ -302,12 +302,12 @@ done
   - `diet-tracker-api` `v0.2.0` (análisis por lenguaje natural y foto con Gemini, alertas de pico glucémico, Open Food Facts, PWA con diseño editorial del portfolio, 8/8 tests `pytest`).
   - `Dockerfile` multi-stage *non-root* + 0 leaks (`gitleaks`) + 0 CVEs `HIGH/CRITICAL` en Python (`trivy`).
   - Helm Chart genérico endurecido desplegado en `devops-lab-worker` (`http://localhost:8081`).
-- [ ] **Fase 3 — CI en Nodo `infra` + CD GitOps real con ArgoCD:**
-  - Publicar los 3 repos en GitHub.
-  - Crear workflows reutilizables (`workflow_call`) en `devops-platform-config/.github/workflows/`.
-  - Desplegar **Actions Runner Controller (ARC)** en el nodo `infra` para que los jobs de GitHub Actions corran dentro de tu clúster.
-  - Subir la imagen Docker a **GHCR (`ghcr.io`)** (y opcionalmente registry/Nexus local en `infra`).
-  - Crear el manifiesto `Application` de **ArgoCD** en `gitops-harness` para que ArgoCD sincronice automáticamente `diet-tracker-api` en el nodo `apps` ante cada cambio.
+- [x] **Fase 3 — CI en Nodo `infra` + CD GitOps real con ArgoCD:**
+  - Los 3 repositorios públicos publicados en GitHub (`DEVSusana/devops-platform-config`, `DEVSusana/diet-tracker-api`, `DEVSusana/gitops-harness`).
+  - Workflows reutilizables (`workflow_call`) en `devops-platform-config/.github/workflows/` (`reusable-python-ci.yml` con Gitleaks + `pytest` + Docker + Trivy + GHCR, y `reusable-ai-review.yml` con `ai-factory pr-review`).
+  - Imagen `ghcr.io/devsusana/diet-tracker-api:latest` publicada automáticamente en **GHCR**.
+  - Manifiesto Multi-Source de **ArgoCD** (`gitops-harness/argocd/diet-tracker-api-dev.yaml`) sincronizado (`Synced` + `Healthy`) desplegando desde GHCR al nodo `apps`.
+  - Script y values de **Actions Runner Controller (ARC)** (`devops-platform-config/runners/`) listos para ejecutar los jobs de CI en el nodo `infra` cuando quieras activar tu `GITHUB_PAT`.
 - [ ] **Fase 4 — DevSecOps completo + Job de IA + Pentesting:**
   - Integrar **Trivy**, **Gitleaks**, **Bandit** y **`ai-factory pr-review`** en el pipeline reutilizable.
   - Auditoría práctica **OWASP API Top 10** sobre `diet-tracker-api` y diagrama final `arquitectura-devops.png`.
@@ -324,3 +324,4 @@ done
 | 2026-12-17 | Fase 0 | Instalados `OrbStack v1.5.1` (Docker `25.0.5`), `kind`, `kubectl`, `helm`, `trivy`, `gitleaks` y `gh`. |
 | 2026-12-17 | Fase 1 | Creados los 3 repositorios en `/Users/susanacordobaserrano/devops-lab/`, levantado clúster `kind` de 2 nodos (`infra` + `apps`) y desplegado **ArgoCD** en `http://localhost:8080`. |
 | 2026-12-17 | Fase 2 | Construido `diet-tracker-api v0.2.0` (Gemini texto/foto + alertas de pico glucémico + Open Food Facts + PWA editorial + 8 tests), remediados 3 CVEs `HIGH` con Trivy, creado Helm Chart genérico con `envFromSecret` y desplegado en el nodo `apps` (`http://localhost:8081`). |
+| 2026-12-17 | Fase 3 | Publicados los 3 repos en GitHub, workflows reutilizables (`workflow_call`) en verde publicando `ghcr.io/devsusana/diet-tracker-api:latest`, ArgoCD Multi-Source en estado `Synced` + `Healthy` desplegando desde GHCR al nodo `apps`, y config de ARC runner lista para el nodo `infra`. |

@@ -234,6 +234,18 @@ helm upgrade --install diet-tracker-api /Users/susanacordobaserrano/devops-lab/d
 # Y volver a crear tu Secret de GEMINI_API_KEY (Fallo 6)
 ```
 
+#### Fallo 11: ArgoCD se queda en `Sync=Unknown` con `lookup argocd-repo-server / argocd-redis: i/o timeout`
+- **Causa real que vivimos en Fase 3:** las versiones recientes del chart `argo/argo-cd` crean por defecto `NetworkPolicy` restrictivas (`global.networkPolicy.create: true`), y `kindnet` las aplica bloqueando el tráfico DNS UDP 53 de los pods de ArgoCD hacia CoreDNS.
+- **Diagnóstico:**
+  ```bash
+  kubectl get networkpolicies -A
+  kubectl -n argocd logs argocd-application-controller-0 --tail=20
+  ```
+- **Solución:** mantener `global.networkPolicy.create: false` en `devops-platform-config/argocd/values-infra.yaml`, re-ejecutar `./argocd/install-argocd.sh` y forzar refresco:
+  ```bash
+  kubectl -n argocd annotate application diet-tracker-api-dev argocd.argoproj.io/refresh=hard --overwrite
+  ```
+
 ---
 
 ## Capítulo 5 — Cómo Defender Esto en una Entrevista DevOps / DevSecOps
