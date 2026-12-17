@@ -1,0 +1,25 @@
+# Environment values for diet-tracker-api in local kind cluster (dev)
+replicaCount: 1
+
+image:
+  repository: diet-tracker-api
+  tag: "dev"
+  pullPolicy: IfNotPresent
+
+service:
+  type: NodePort
+  port: 80
+  targetPort: 8000
+  # Mapped to http://localhost:8081 by kind/cluster-config.yaml
+  nodePort: 30081
+
+nodeSelector:
+  workload: apps
+
+env:
+  APP_NAME: diet-tracker-api
+  APP_VERSION: "0.1.0"
+  DATABASE_PATH: /tmp/diet_tracker.db
+  DAILY_CARB_LIMIT_G: "130.0"
+  DAILY_GLYCEMIC_LOAD_LIMIT: "80.0"
+  MEAL_CARB_LIMIT_G: "45.0"
