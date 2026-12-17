@@ -1,193 +1,285 @@
-# Arquitectura y Guía Completa — DevOps / DevSecOps Lab (Coste 0 €)
+# Manual Maestro y Arquitectura — DevOps / DevSecOps Lab (Coste 0 €)
 
-Documentación viva de principio a fin del proyecto de práctica **DevOps / DevSecOps estilo empresarial**, combinando una arquitectura GitOps multi-repositorio con una aplicación real (**App Personal de Dieta para Prediabetes en FastAPI + PWA**).
-
----
-
-## 1. Visión General y Objetivos
-
-- **Objetivo de negocio (producto real):** construir un microservicio en **FastAPI** + PWA para controlar una dieta para prediabetes (registro por foto/texto con Gemini API, escáner de código de barras con **Open Food Facts**, cálculo de carbohidratos/carga glucémica y alertas).
-- **Objetivo técnico (arquitectura empresarial a coste 0 €):**
-  - Separar responsabilidades en **3 repositorios** desacoplados y reutilizables.
-  - Operar un clúster **Kubernetes (`kind`) de 2 nodos** con aislamiento estricto entre infraestructura (`infra`) y aplicaciones (`apps`).
-  - Desacoplar **CI (GitHub Actions)** ejecutando *jobs* en el nodo `infra` y **CD (ArgoCD / GitOps)** desplegando con **Helm** en el nodo `apps`.
-  - Incorporar **DevSecOps e IA** en el pipeline (**Trivy**, **Gitleaks**, **Sonar/Bandit** y **`ai-factory`**).
-  - Mantener la misma imagen Docker portable para despliegue **24/7 a coste 0 €** en la nube (o en una Raspberry Pi 3 en el futuro).
+Guía completa, de principio a fin, para entender **al dedillo** qué tienes montado hoy en tu Mac, cómo se conecta cada archivo, por qué se tomó cada decisión técnica y qué comandos necesitas dominar para operarlo, depurarlo y explicarlo en entrevistas.
 
 ---
 
-## 2. Arquitectura de los 3 Repositorios
+## 1. Visión General: Qué Has Construido Hasta Ahora
+
+Has unido dos objetivos en un solo proyecto real a **coste 0 €**:
+1. **Un producto real útil cada día (`diet-tracker-api` v0.2.0):** app web/PWA para controlar una dieta para prediabetes donde escribes en lenguaje natural (*"me he comido un bocadillo de jamón con pan cristal"*) o subes una foto del plato, **Gemini API** desglosa nutrientes e índice glucémico y tu backend calcula de forma determinista si hay **riesgo de pico de azúcar** antes de guardar. También incluye búsqueda por código de barras con **Open Food Facts** y el sistema de diseño editorial neutro de tu portfolio (`devsusana-portfolio`).
+2. **Una arquitectura DevOps / DevSecOps empresarial en 3 repositorios:**
+   - Clúster **Kubernetes (`kind`) de 2 nodos** con aislamiento estricto (`infra` vs `apps`).
+   - **ArgoCD** instalado vía Helm en el nodo `infra`.
+   - **Helm Chart genérico reutilizable** y endurecido desplegando tu microservicio en el nodo `apps`.
+   - **Dockerfile multi-stage *non-root*** con tests automáticos (`pytest`) y escaneo real de seguridad (**Gitleaks** + **Trivy**).
+
+---
+
+## 2. Arquitectura Real Funcionando Hoy en Tu Mac
 
 ```mermaid
 flowchart TB
-    subgraph Repos["3 Repositorios Desacoplados"]
-        R1["1. diet-tracker-api<br/>FastAPI + PWA + Dockerfile multi-stage"]
-        R2["2. devops-platform-config<br/>kind (2 nodos) · ArgoCD · Helm genérico · CI reutilizable"]
-        R3["3. gitops-harness<br/>ArgoCD Applications · Valores por entorno · Docs"]
+    Browser["Tu Navegador / Móvil"]
+    Browser -->|"http://localhost:8080"| NP8080["NodePort 30080"]
+    Browser -->|"http://localhost:8081"| NP8081["NodePort 30081"]
+
+    subgraph K8s["Clúster Kubernetes local (kind: devops-lab · Docker en OrbStack)"]
+        subgraph N1["Nodo 1: devops-lab-control-plane (label: workload=infra · taint: NoSchedule)"]
+            NP8080 --> ARGO_SVC["Service: argocd-server"]
+            ARGO_SVC --> ARGO_PODS["Pods ArgoCD (5 pods 1/1 Running)<br/>server · repo-server · controller · redis · applicationset"]
+        end
+
+        subgraph N2["Nodo 2: devops-lab-worker (label: workload=apps)"]
+            NP8081 --> APP_SVC["Service: diet-tracker-api (80 -> 8000)"]
+            APP_SVC --> APP_POD["Pod: diet-tracker-api (UID 10001 · RO rootFS)"]
+            CM["ConfigMap: diet-tracker-api-config<br/>(límites carbs/IG, DATABASE_PATH)"] -.-> APP_POD
+            SEC["Secret: diet-tracker-secrets<br/>(GEMINI_API_KEY)"] -.-> APP_POD
+            TMP["Volumen emptyDir: /tmp<br/>(SQLite temporal)"] --- APP_POD
+        end
     end
 
-    R1 -->|"Usa workflows (workflow_call)"| R2
-    R2 -->|"Build + Trivy + Gitleaks + AI Factory"| REG["Registry (GHCR / Local)"]
-    R2 -->|"Actualiza tag de imagen"| R3
-
-    subgraph K8s["Clúster Kubernetes local (kind: devops-lab)"]
-        subgraph N1["Nodo 1: workload=infra (control-plane + taint NoSchedule)"]
-            ARGO["ArgoCD (http://localhost:8080)"]
-            RUNNER["GitHub Actions Runner (ARC)"]
-        end
-        subgraph N2["Nodo 2: workload=apps (worker)"]
-            APP["Pod: diet-tracker-api (FastAPI)"]
-        end
-    end
-
-    R3 -->|"GitOps Sync (pull)"| ARGO
-    ARGO -->|"Despliega Helm Chart genérico"| APP
-    REG -->|"Pull imagen Docker"| APP
-    REG -.->|"Misma imagen 24/7 (0 €)"| CLOUD["Cloud Docker Free Tier + BD Cloud"]
+    APP_POD -->|"HTTPS (texto / foto)"| GEM["Gemini API (gemini-2.5-flash)"]
+    APP_POD -->|"HTTPS (código barras)"| OFF["Open Food Facts API v2"]
 ```
 
-| Repositorio | Carpeta local | Responsabilidad |
+### URLs activas ahora mismo
+| Servicio | URL local | Dónde corre |
 | :--- | :--- | :--- |
-| **`devops-platform-config`** | `/Users/susanacordobaserrano/devops-lab/devops-platform-config` | Infraestructura de plataforma: clúster `kind`, instalación declarativa de ArgoCD, Helm Chart genérico y workflows reutilizables de GitHub Actions. |
-| **`diet-tracker-api`** | `/Users/susanacordobaserrano/devops-lab/diet-tracker-api` | Código fuente del microservicio FastAPI + PWA, tests automatizados y `Dockerfile` multi-stage *non-root*. |
-| **`gitops-harness`** | `/Users/susanacordobaserrano/devops-lab/gitops-harness` | Orquestación GitOps: estado deseado que vigila ArgoCD, configuración por entornos y documentación maestra. |
+| **ArgoCD UI** | `http://localhost:8080` | Nodo `infra` (`devops-lab-control-plane`), namespace `argocd` |
+| **Diet Tracker PWA** | `http://localhost:8081/` | Nodo `apps` (`devops-lab-worker`), namespace `apps` |
+| **Swagger / OpenAPI** | `http://localhost:8081/docs` | Nodo `apps` (`devops-lab-worker`), namespace `apps` |
+| **Healthcheck K8s** | `http://localhost:8081/health` | Nodo `apps` (`devops-lab-worker`), namespace `apps` |
 
 ---
 
-## 3. Fase 0 — Preparación del Entorno Local (Completada)
+## 3. Mapa Completo de los 3 Repositorios y Cada Archivo
 
-**Equipo utilizado:** iMac 27" 2013 (`Intel Core i5-4670`, Haswell 4.ª gen, 32 GB RAM, `macOS 14.4.1`, `x86_64`, `kern.hv_support: 1`).
+Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` (actualmente **solo en local**, rama `main`, listos para subir a GitHub).
 
-### Decisiones clave de instalación (ADR-01)
-1. **Binarios oficiales precompilados en `/usr/local/bin`:** Homebrew en `macOS 14 Intel` intentó compilar 15 fórmulas desde fuente (Go, OpenSSL, Lima, etc.), lo cual habría tardado horas. Se optó por instalar directamente los binarios oficiales `darwin/amd64`.
-2. **OrbStack `v1.5.1` (`amd64`):** Las versiones `>= 1.6` de OrbStack dejaron de dar soporte a CPUs Intel anteriores a 6.ª generación (Skylake). La versión `v1.5.1` soporta Intel Haswell nativamente usando `Hypervisor.framework`, es ligera y gratuita para uso personal (sin necesidad de actualizar ni pagar al finalizar el trial de funciones Pro).
-
-### Inventario de herramientas verificadas
-
-| Herramienta | Versión | Ruta / Uso |
-| :--- | :--- | :--- |
-| `OrbStack` + `docker` | `1.5.1` / Docker `25.0.5` | Motor de contenedores (`4 CPUs`, `~8 GB RAM` asignados). |
-| `kind` | `v0.33.0` | Clúster Kubernetes multi-nodo sobre Docker. |
-| `kubectl` | `v1.38.0` | Cliente oficial de Kubernetes. |
-| `helm` | `v4.3.3` | Gestor de paquetes y charts reutilizables. |
-| `trivy` | `0.77.0` | Escaneo de vulnerabilidades en imágenes, dependencias y K8s. |
-| `gitleaks` | `8.30.1` | Detección de secretos y credenciales en Git. |
-| `gh` | `2.108.0` | GitHub CLI para gestionar repositorios y workflows. |
-| `python3` | `3.14.7` | Desarrollo del microservicio FastAPI y tests. |
-
----
-
-## 4. Fase 1 — Clúster Kubernetes de 2 Nodos + ArgoCD (Completada)
-
-### 4.1. Diseño del aislamiento de nodos
-Definido en `devops-platform-config/kind/cluster-config.yaml`:
-
-- **Nodo 1 (`devops-lab-control-plane`):**
-  - Etiquetas: `workload=infra`, `node-type=infra`.
-  - Taint automático: `node-role.kubernetes.io/control-plane:NoSchedule`.
-  - **Efecto:** ningún pod de aplicación puede caer aquí por accidente. Solo componentes de infraestructura (como ArgoCD o runners) que declaren explícitamente `nodeSelector: workload=infra` y la `toleration` correspondiente se ejecutan en este nodo.
-  - Puertos mapeados al Mac: `30080 -> 8080` (ArgoCD UI) y `30081 -> 8081` (Apps/Ingress).
-- **Nodo 2 (`devops-lab-worker`):**
-  - Etiquetas: `workload=apps`, `node-type=apps`.
-  - Dedicado exclusivamente a los pods de microservicios (`diet-tracker-api`).
-
-### 4.2. Comandos de creación e instalación
-
-```bash
-# 1. Levantar el clúster kind de 2 nodos
-cd /Users/susanacordobaserrano/devops-lab/devops-platform-config
-./kind/create-cluster.sh
-
-# 2. Instalar ArgoCD vía Helm fijado al nodo infra
-./argocd/install-argocd.sh
+### Repo 1: `devops-platform-config` (Infraestructura y Plataforma reutilizable)
+```text
+devops-platform-config/
+├── README.md
+├── kind/
+│   ├── cluster-config.yaml           # Define los 2 nodos (infra + apps) y mapeo de puertos 8080/8081
+│   └── create-cluster.sh             # Script idempotente para crear el clúster kind devops-lab
+├── argocd/
+│   ├── values-infra.yaml             # Values de Helm para fijar ArgoCD al nodo infra y exponer NodePort 30080
+│   └── install-argocd.sh             # Instala/actualiza ArgoCD con Helm y muestra usuario y password
+└── charts/
+    └── generic-microservice/         # Helm Chart REUTILIZABLE para cualquier microservicio HTTP/FastAPI
+        ├── Chart.yaml                # Metadatos y versión del chart (v0.1.0)
+        ├── values.yaml               # Valores por defecto seguros (nodeSelector apps, non-root, RO rootFS, probes)
+        └── templates/
+            ├── _helpers.tpl          # Macros reutilizables para nombres y labels estándar K8s
+            ├── serviceaccount.yaml   # ServiceAccount sin automontaje de token (mínimo privilegio)
+            ├── configmap.yaml        # Inyecta variables no sensibles (.Values.env)
+            ├── deployment.yaml       # Deployment endurecido + ConfigMap + Secret opcional + /tmp emptyDir
+            └── service.yaml          # Service ClusterIP o NodePort apuntando al puerto http (8000)
 ```
 
-### 4.3. Acceso y verificación de ArgoCD
+### Repo 2: `diet-tracker-api` (Microservicio FastAPI + PWA)
+```text
+diet-tracker-api/
+├── README.md
+├── Dockerfile                        # Multi-stage reutilizable: builder -> test (pytest) -> runtime (non-root)
+├── .dockerignore                     # Evita copiar .git, .env, .venv, cachés al contexto de build
+├── .env.example                      # Plantilla de variables de entorno (SIN secretos reales)
+├── requirements.txt                  # Dependencias de producción (parcheadas: starlette>=1.3.1 -> 0 CVEs)
+├── requirements-dev.txt              # Dependencias de test (pytest)
+├── app/
+│   ├── config.py                     # Carga settings desde variables de entorno (Pydantic Settings)
+│   ├── models.py                     # Esquemas Pydantic (comidas, análisis IA, alertas, resumen diario, barcode)
+│   ├── database.py                   # Capa SQLite (crear/listar/borrar comidas y resumen diario)
+│   ├── main.py                       # Endpoints FastAPI, validación MIME/5MB en fotos y servidor de PWA
+│   ├── services/
+│   │   ├── nutrition.py              # Reglas deterministas: carbs netos, carga glucémica y alerta de pico
+│   │   ├── gemini_nutrition.py       # Cliente HTTP a Gemini API (JSON estructurado + anti-prompt-injection)
+│   │   └── openfoodfacts.py          # Cliente asíncrono a Open Food Facts v2 (sin API key)
+│   └── static/
+│       ├── index.html                # PWA editorial: entrada natural, foto, banner de alerta e historial
+│       ├── styles.css                # Sistema de diseño neutro clonado de devsusana-portfolio (claro/oscuro)
+│       └── manifest.json             # Manifiesto PWA instalable en Android
+└── tests/
+    └── test_api.py                   # 8 tests automáticos (health, PWA, semáforo, pan cristal, 503, MIME, barcode)
+```
 
-- **URL del panel:** `http://localhost:8080`
-- **Usuario:** `admin`
-- **Obtener contraseña inicial (nunca guardar en Git):**
-  ```bash
-  kubectl -n argocd get secret argocd-initial-admin-secret \
-    -o jsonpath="{.data.password}" | base64 -d && echo
-  ```
-
-### 4.4. Comandos útiles del día a día
-
-```bash
-# Ver nodos y sus etiquetas de workload
-kubectl get nodes -L workload
-
-# Comprobar que todos los pods de ArgoCD corren en el nodo infra
-kubectl get pods -n argocd -o wide
-
-# Ver recursos de todos los namespaces
-kubectl get pods -A -o wide
-
-# Destruir el clúster si quieres empezar limpio desde cero (reproducible en 2 min)
-kind delete cluster --name devops-lab
+### Repo 3: `gitops-harness` (Orquestación GitOps y Documentación)
+```text
+gitops-harness/
+├── README.md                         # Índice principal del harness
+├── environments/
+│   └── dev/
+│       └── diet-tracker-api-values.yaml  # Valores concretos de diet-tracker-api para desplegar en dev (kind)
+└── docs/
+    └── ARCHITECTURE_AND_GUIDE.md     # Esta documentación maestra
 ```
 
 ---
 
-## 5. Fase 2 — Microservicio FastAPI + Docker + Helm Genérico (Completada)
+## 4. Cómo Funciona Cada Pieza (Explicado para Entenderlo al 100 %)
 
-### 5.1. Microservicio `diet-tracker-api`
-Implementado en `/Users/susanacordobaserrano/devops-lab/diet-tracker-api` con arquitectura modular:
+### 4.1. Entorno Local (Mac Intel Haswell)
+- **Equipo:** iMac 27" 2013 (`Intel Core i5-4670`, 4.ª gen Haswell, 32 GB RAM, `macOS 14.4.1`, `kern.hv_support: 1`).
+- **Por qué OrbStack `v1.5.1`:** las versiones `>= 1.6` de OrbStack dejaron de dar soporte a CPUs Intel anteriores a 6.ª gen. La `v1.5.1` usa virtualización por hardware nativa (`Hypervisor.framework`), asigna `4 CPUs` y `~8 GB RAM` a Docker y es **gratuita para uso personal** (cuando acaba el trial de 30 días de funciones Pro, sigue funcionando gratis sin cerrarse). **No actualizar OrbStack.**
+- **Por qué binarios precompilados en `/usr/local/bin`:** en macOS 14 Intel Homebrew intentó compilar 15 fórmulas desde código fuente. Bajamos los binarios oficiales `darwin/amd64`:
+  - `kubectl` `v1.38.0` · `kind` `v0.33.0` · `helm` `v4.3.3` · `trivy` `0.77.0` · `gitleaks` `8.30.1` · `gh` `2.108.0`.
 
-- `app/main.py` — Endpoints REST (`/health`, `POST/GET/DELETE /api/v1/meals`, `GET /api/v1/summary`, `GET /api/v1/barcode/{barcode}`) y entrega de la PWA ligera en `/`.
-- `app/services/nutrition.py` — Cálculo puro de **carbohidratos netos**, **carga glucémica estimada** y **semáforo de prediabetes** (`green` / `yellow` / `red`).
-- `app/services/openfoodfacts.py` — Cliente asíncrono contra **Open Food Facts v2** (sin API key).
-- `app/database.py` — Persistencia SQLite (preparada para migrar a BD cloud en Fase 5).
-- `app/static/index.html` + `manifest.json` — PWA móvil con panel diario, semáforo visual y buscador de códigos de barras.
-- `tests/test_api.py` — Suite de tests automáticos con `pytest` y base de datos aislada por test.
+### 4.2. Aislamiento de los 2 Nodos en Kubernetes (`infra` vs `apps`)
+`kind` crea 2 contenedores Docker que simulan 2 máquinas Linux de un clúster Kubernetes:
+1. **`devops-lab-control-plane` (Nodo 1 — Infra):**
+   - Tiene la etiqueta `workload=infra` y el **taint** automático `node-role.kubernetes.io/control-plane:NoSchedule`.
+   - Un **taint** actúa como un "portero": **rechaza** cualquier pod que no lleve una **toleration** explícita.
+   - En `devops-platform-config/argocd/values-infra.yaml` pusimos `global.nodeSelector: { workload: infra }` + `global.tolerations` → por eso **todos los pods de ArgoCD caen aquí** y nunca en el nodo de apps.
+2. **`devops-lab-worker` (Nodo 2 — Apps):**
+   - Tiene la etiqueta `workload=apps` y **no** tiene taint.
+   - En `generic-microservice/values.yaml` pusimos `nodeSelector: { workload: apps }` → por eso **todos los microservicios caen exclusivamente aquí**.
 
-### 5.2. `Dockerfile` multi-stage reutilizable y escaneo DevSecOps
-- **3 etapas:** `builder` (dependencias de producción), `test` (ejecuta `python -m pytest -v`) y `runtime` (`python:3.12-slim` sin herramientas de test, usuario *non-root* `UID 10001` y `HEALTHCHECK`).
-- **Remediación real con Trivy (ADR-02):** en el primer escaneo, `trivy image` detectó 3 CVEs `HIGH` en `starlette 0.41.3` (`CVE-2025-62727`, `CVE-2026-48818`, `CVE-2026-54283`). Al actualizar `requirements.txt` (`fastapi>=0.128.0`, `starlette>=1.3.1` → instalado `starlette 1.10.0`), el re-escaneo quedó en **0 vulnerabilidades `HIGH/CRITICAL`** en librerías Python y **0 secretos filtrados** en `gitleaks`.
+### 4.3. Cómo llega tu navegador a los pods (`extraPortMappings` + `NodePort`)
+1. `kind/cluster-config.yaml` abre dos puertos en tu Mac (`8080` y `8081`) y los redirige a los puertos `30080` y `30081` del nodo Kubernetes.
+2. El Service de **ArgoCD** escucha en `NodePort: 30080` → `http://localhost:8080`.
+3. El Service de **`diet-tracker-api`** escucha en `NodePort: 30081` y redirige al puerto `8000` de Uvicorn dentro del pod → `http://localhost:8081`.
 
-### 5.3. Helm Chart genérico y despliegue en el nodo `apps`
-- Chart reutilizable en `devops-platform-config/charts/generic-microservice/`:
-  - `nodeSelector: { workload: apps }` (garantiza que las apps caen solo en `devops-lab-worker`).
-  - Endurecimiento K8s: `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `automountServiceAccountToken: false` y volumen `emptyDir` en `/tmp`.
-  - Probes `livenessProbe` y `readinessProbe` contra `/health`.
-- Valores de entorno separados en `gitops-harness/environments/dev/diet-tracker-api-values.yaml`.
+### 4.4. Seguridad (DevSecOps) ya aplicada en el proyecto
+- **Sin secretos en Git:** `GEMINI_API_KEY` se inyecta con un `Kubernetes Secret` (`diet-tracker-secrets`) referenciado mediante `envFromSecret` en el Helm Chart. Verificado con **`gitleaks`** (`0 leaks`).
+- **Cero CVEs `HIGH/CRITICAL` en dependencias Python:** en el primer escaneo, **`trivy image`** detectó 3 CVEs `HIGH` en `starlette 0.41.3` (`CVE-2025-62727`, `CVE-2026-48818`, `CVE-2026-54283`). Se actualizó `requirements.txt` (`starlette 1.10.0`) y el re-escaneo quedó limpio (`0` hallazgos).
+- **Contenedor endurecido (Hardening):**
+  - `runAsNonRoot: true` con `UID 10001` (nunca corre como `root`).
+  - `readOnlyRootFilesystem: true` (un atacante no puede escribir binarios ni modificar ficheros del sistema; solo `/tmp` es escribible mediante un volumen `emptyDir`).
+  - `allowPrivilegeEscalation: false` + `capabilities.drop: [ALL]`.
+  - `automountServiceAccountToken: false` (el pod no tiene credenciales internas de la API de Kubernetes).
+- **Seguridad a nivel de API (OWASP API Top 10):**
+  - Validación estricta de MIME (`image/jpeg`, `image/png`, `image/webp`) y límite de `5 MB` en subida de fotos (evita DoS y subida de ficheros maliciosos).
+  - Validación regex (`^\d{8,14}$`) en códigos de barras.
+  - Escape HTML en la PWA (`escapeHtml`) para evitar XSS.
+  - Prompt del sistema en Gemini con validación estricta de rangos numéricos en Pydantic (*clamping*).
 
-### 5.4. Comandos de build, escaneo y despliegue local
+---
 
+## 5. Chuleta Maestra de Comandos (Todo lo que Debes Saber)
+
+> **Nota de PATH:** si alguna terminal nueva no encuentra `docker` u `orb`, asegúrate de tener en tu `~/.zshrc`:
+> `export PATH="/usr/local/bin:$HOME/.orbstack/bin:$PATH"`
+
+### A. Tu flujo rápido de desarrollo: *"He cambiado código en `diet-tracker-api`, ¿cómo lo actualizo en K8s?"*
 ```bash
-# 1. Ejecutar tests y construir imagen runtime
+# 1. Pasar tests + construir nueva imagen
 docker build --target test -t diet-tracker-api:test /Users/susanacordobaserrano/devops-lab/diet-tracker-api
 docker build --target runtime -t diet-tracker-api:dev /Users/susanacordobaserrano/devops-lab/diet-tracker-api
 
-# 2. Escaneos DevSecOps locales
-gitleaks detect --source /Users/susanacordobaserrano/devops-lab/diet-tracker-api --no-git
-trivy image --severity HIGH,CRITICAL --ignore-unfixed --pkg-types library diet-tracker-api:dev
-
-# 3. Cargar imagen en kind y desplegar con el Helm Chart genérico en el nodo apps
+# 2. Subir la imagen nueva al clúster kind local
 kind load docker-image diet-tracker-api:dev --name devops-lab
+
+# 3. Reiniciar el pod para que coja la nueva imagen y esperar a que esté listo
+kubectl -n apps rollout restart deployment/diet-tracker-api
+kubectl -n apps rollout status deployment/diet-tracker-api
+```
+
+### B. Comandos de Kubernetes (`kubectl`) — Operación y Debugging
+```bash
+# Ver los 2 nodos y sus etiquetas de aislamiento (infra vs apps)
+kubectl get nodes -L workload
+
+# Ver pods de apps y en QUÉ NODO están corriendo
+kubectl get pods -n apps -o wide
+
+# Ver pods de ArgoCD (deben estar en devops-lab-control-plane)
+kubectl get pods -n argocd -o wide
+
+# Ver TODOS los pods de todo el clúster
+kubectl get pods -A -o wide
+
+# Ver logs en tiempo real de tu microservicio FastAPI (clave para depurar errores)
+kubectl logs -n apps -l app.kubernetes.io/instance=diet-tracker-api -f
+
+# Inspeccionar un pod si se queda en Pending, CrashLoopBackOff o ImagePullBackOff
+kubectl describe pod -n apps -l app.kubernetes.io/instance=diet-tracker-api
+
+# Ver Services, ConfigMaps y Secrets del namespace apps
+kubectl get svc,configmap,secret -n apps
+
+# Crear o actualizar la clave de Gemini como Secret (sin guardarla en Git)
+kubectl -n apps create secret generic diet-tracker-secrets \
+  --from-literal=GEMINI_API_KEY="TU_GEMINI_API_KEY" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n apps rollout restart deployment/diet-tracker-api
+
+# Recuperar la contraseña inicial de ArgoCD (usuario: admin)
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath="{.data.password}" | base64 -d && echo
+```
+
+### C. Comandos de Helm (`helm`)
+```bash
+# Validar sintaxis del chart genérico con tus valores de dev
+helm lint /Users/susanacordobaserrano/devops-lab/devops-platform-config/charts/generic-microservice \
+  -f /Users/susanacordobaserrano/devops-lab/gitops-harness/environments/dev/diet-tracker-api-values.yaml
+
+# Ver el YAML exacto que Helm genera antes de aplicarlo (dry-run visual)
+helm template diet-tracker-api /Users/susanacordobaserrano/devops-lab/devops-platform-config/charts/generic-microservice \
+  -f /Users/susanacordobaserrano/devops-lab/gitops-harness/environments/dev/diet-tracker-api-values.yaml
+
+# Instalar o actualizar el despliegue con Helm
 helm upgrade --install diet-tracker-api /Users/susanacordobaserrano/devops-lab/devops-platform-config/charts/generic-microservice \
   --namespace apps --create-namespace \
   -f /Users/susanacordobaserrano/devops-lab/gitops-harness/environments/dev/diet-tracker-api-values.yaml \
   --wait
 
-# 4. Verificar aislamiento de nodos y endpoints
-kubectl get pods -n apps -o wide   # Debe correr en devops-lab-worker
-curl http://localhost:8081/health  # {"status":"ok","service":"diet-tracker-api","version":"0.1.0"}
+# Ver todas las releases de Helm instaladas (ArgoCD y diet-tracker-api)
+helm list -A
+
+# Deshacer a la revisión anterior si algo sale mal
+helm rollback diet-tracker-api 1 -n apps
 ```
 
-- **PWA local:** `http://localhost:8081/`
-- **Swagger / OpenAPI:** `http://localhost:8081/docs`
-
----
-
-## 6. Publicación de los 3 Repositorios en GitHub
-
-Los 3 repositorios ya están inicializados en local en la rama `main`. Para subirlos a GitHub cuando estés lista:
-
+### D. Comandos de Docker y `kind`
 ```bash
-gh auth login
+# Comprobar que Docker (OrbStack) responde
+docker info --format 'Server: {{.ServerVersion}} | CPUs: {{.NCPU}} | RAM: {{.MemTotal}}'
 
+# Ver imágenes Docker locales
+docker images | grep diet-tracker-api
+
+# Limpiar imágenes huérfanas para liberar espacio
+docker image prune -f
+
+# Listar clústeres kind
+kind get clusters
+
+# Destruir el clúster por completo y recrearlo limpio desde cero (2 minutos)
+kind delete cluster --name devops-lab
+/Users/susanacordobaserrano/devops-lab/devops-platform-config/kind/create-cluster.sh
+/Users/susanacordobaserrano/devops-lab/devops-platform-config/argocd/install-argocd.sh
+```
+
+### E. Comandos DevSecOps (`gitleaks` y `trivy`)
+```bash
+# Escanear secretos en un repositorio
+gitleaks detect --source /Users/susanacordobaserrano/devops-lab/diet-tracker-api
+
+# Escanear vulnerabilidades HIGH y CRITICAL en las librerías Python de la imagen Docker
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --pkg-types library diet-tracker-api:dev
+
+# Escanear la imagen completa (OS Debian + librerías Python)
+trivy image --severity HIGH,CRITICAL --ignore-unfixed diet-tracker-api:dev
+
+# Auditar configuraciones inseguras en Dockerfile y Helm Chart (misconfigurations K8s)
+trivy config /Users/susanacordobaserrano/devops-lab/diet-tracker-api
+trivy config /Users/susanacordobaserrano/devops-lab/devops-platform-config/charts/generic-microservice
+```
+
+### F. Comandos de Git y Publicación en GitHub (`gh`)
+```bash
+# Ver el estado y último commit de los 3 repos locales
+for repo in devops-platform-config diet-tracker-api gitops-harness; do
+  echo "=== $repo ==="
+  git -C "/Users/susanacordobaserrano/devops-lab/$repo" status -s
+  git -C "/Users/susanacordobaserrano/devops-lab/$repo" log -3 --oneline
+done
+
+# Publicar los 3 repos en GitHub como públicos (cuando estés fuera de horario laboral)
+gh auth login
 for repo in devops-platform-config diet-tracker-api gitops-harness; do
   cd "/Users/susanacordobaserrano/devops-lab/$repo"
   gh repo create "$repo" --public --source=. --remote=origin --push
@@ -196,32 +288,33 @@ done
 
 ---
 
-## 7. Hoja de Ruta (Próximas Fases)
+## 6. Estado del Proyecto y Hoja de Ruta
 
-- [x] **Fase 0:** Instalación y verificación del entorno DevOps/DevSecOps local (coste 0 €).
-- [x] **Fase 1:** Estructura de los 3 repos, clúster `kind` de 2 nodos (`infra` / `apps`) y **ArgoCD** corriendo en `infra`.
-- [x] **Fase 2 — Microservicio + Docker + Helm Genérico:**
-  - MVP de `diet-tracker-api` en **FastAPI** + Open Food Facts + PWA + tests `pytest`.
-  - `Dockerfile` multi-stage *non-root* verificado con **Gitleaks** (0 leaks) y **Trivy** (0 CVEs `HIGH/CRITICAL` en dependencias Python tras parchear `starlette`).
-  - **Helm Chart genérico** (`generic-microservice`) desplegado y verificado en el nodo `apps` (`http://localhost:8081`).
-- [ ] **Fase 3 — CI en Nodo `infra` + CD GitOps con ArgoCD:**
+- [x] **Fase 0 — Entorno local:** `OrbStack v1.5.1`, `docker`, `kind`, `kubectl`, `helm`, `trivy`, `gitleaks`, `gh`.
+- [x] **Fase 1 — Infraestructura K8s + ArgoCD:** 3 repositorios en `/Users/susanacordobaserrano/devops-lab/`, clúster `kind` de 2 nodos (`infra` / `apps`) y **ArgoCD** en `http://localhost:8080`.
+- [x] **Fase 2 — Producto real + Docker + Helm + DevSecOps local:**
+  - `diet-tracker-api` `v0.2.0` (análisis por lenguaje natural y foto con Gemini, alertas de pico glucémico, Open Food Facts, PWA con diseño editorial del portfolio, 8/8 tests `pytest`).
+  - `Dockerfile` multi-stage *non-root* + 0 leaks (`gitleaks`) + 0 CVEs `HIGH/CRITICAL` en Python (`trivy`).
+  - Helm Chart genérico endurecido desplegado en `devops-lab-worker` (`http://localhost:8081`).
+- [ ] **Fase 3 — CI en Nodo `infra` + CD GitOps real con ArgoCD:**
+  - Publicar los 3 repos en GitHub.
   - Crear workflows reutilizables (`workflow_call`) en `devops-platform-config/.github/workflows/`.
-  - Desplegar **GitHub Actions Self-Hosted Runner (ARC)** en el nodo `infra` para que los *jobs* de CI corran en el propio clúster.
-  - Configurar publicación de artefactos/imágenes en **GHCR (`ghcr.io`)** (y opcionalmente registry/Nexus local en el nodo `infra`).
-  - Declarar la `Application` de ArgoCD en `gitops-harness` para sincronizar automáticamente `diet-tracker-api` en el nodo `apps`.
-- [ ] **Fase 4 — Capa DevSecOps, IA y Pentesting:**
-  - Integrar **Trivy** (escaneo de imagen Docker y dependencias), **Gitleaks** (secretos), **Bandit** (SAST Python) y **`ai-factory pr-review`** (job de IA) en el pipeline reutilizable.
-  - Realizar auditoría **OWASP API Top 10** sobre `diet-tracker-api` (validación de uploads, tamaño máximo, *rate limiting*, protección frente a *prompt injection* y cabeceras HTTP) y documentar hallazgos y correcciones.
-- [ ] **Fase 5 — Despliegue 24/7 en la Nube (0 €):**
-  - Conectar base de datos gratuita externa (Turso / Neon / Supabase) vía `DATABASE_URL` para mantener el contenedor *stateless*.
-  - Desplegar la misma imagen Docker en un servicio gratuito con HTTPS automático (Render / Hugging Face Spaces) para usar la PWA desde Android 15 las 24 h.
+  - Desplegar **Actions Runner Controller (ARC)** en el nodo `infra` para que los jobs de GitHub Actions corran dentro de tu clúster.
+  - Subir la imagen Docker a **GHCR (`ghcr.io`)** (y opcionalmente registry/Nexus local en `infra`).
+  - Crear el manifiesto `Application` de **ArgoCD** en `gitops-harness` para que ArgoCD sincronice automáticamente `diet-tracker-api` en el nodo `apps` ante cada cambio.
+- [ ] **Fase 4 — DevSecOps completo + Job de IA + Pentesting:**
+  - Integrar **Trivy**, **Gitleaks**, **Bandit** y **`ai-factory pr-review`** en el pipeline reutilizable.
+  - Auditoría práctica **OWASP API Top 10** sobre `diet-tracker-api` y diagrama final `arquitectura-devops.png`.
+- [ ] **Fase 5 — Despliegue 24/7 a coste 0 €:**
+  - Conectar base de datos gratuita en la nube (Turso / Neon / Supabase) vía `DATABASE_URL`.
+  - Desplegar la misma imagen Docker 24/7 con HTTPS automático para usar la PWA desde Android 15.
 
 ---
 
-## 8. Registro de Progreso
+## 7. Registro de Progreso
 
 | Fecha | Fase | Hito alcanzado |
 | :--- | :--- | :--- |
 | 2026-12-17 | Fase 0 | Instalados `OrbStack v1.5.1` (Docker `25.0.5`), `kind`, `kubectl`, `helm`, `trivy`, `gitleaks` y `gh`. |
 | 2026-12-17 | Fase 1 | Creados los 3 repositorios en `/Users/susanacordobaserrano/devops-lab/`, levantado clúster `kind` de 2 nodos (`infra` + `apps`) y desplegado **ArgoCD** en `http://localhost:8080`. |
-| 2026-12-17 | Fase 2 | Construido MVP `diet-tracker-api` (FastAPI + Open Food Facts + PWA + `pytest`), `Dockerfile` multi-stage *non-root*, remediados 3 CVEs `HIGH` con Trivy, creado Helm Chart genérico y desplegado en el nodo `apps` (`http://localhost:8081`). |
+| 2026-12-17 | Fase 2 | Construido `diet-tracker-api v0.2.0` (Gemini texto/foto + alertas de pico glucémico + Open Food Facts + PWA editorial + 8 tests), remediados 3 CVEs `HIGH` con Trivy, creado Helm Chart genérico con `envFromSecret` y desplegado en el nodo `apps` (`http://localhost:8081`). |
