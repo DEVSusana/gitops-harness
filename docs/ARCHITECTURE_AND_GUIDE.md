@@ -9,7 +9,7 @@ Guía completa, de principio a fin, para entender **al dedillo** qué tienes mon
 ## 1. Visión General: Qué Has Construido Hasta Ahora
 
 Has unido dos objetivos en un solo proyecto real a **coste 0 €**:
-1. **Un producto real útil cada día (`diet-tracker-api` v0.2.0):** app web/PWA para controlar una dieta para prediabetes donde escribes en lenguaje natural (*"me he comido un bocadillo de jamón con pan cristal"*) o subes una foto del plato, **Gemini API** desglosa nutrientes e índice glucémico y tu backend calcula de forma determinista si hay **riesgo de pico de azúcar** antes de guardar. También incluye búsqueda por código de barras con **Open Food Facts** y el sistema de diseño editorial neutro de tu portfolio (`devsusana-portfolio`).
+1. **Un producto real útil cada día (`diet-tracker-api` v0.3.1):** app web/PWA en producción 24/7 a coste 0 € para controlar una dieta para prediabetes donde escribes en lenguaje natural (*"me he comido un bocadillo de jamón con pan cristal"*) o subes una foto del plato, **Gemini API** desglosa nutrientes e índice glucémico y tu backend calcula de forma determinista si hay **riesgo de pico de azúcar** antes de guardar. Incluye búsqueda por código de barras con **Open Food Facts**, persistencia dual (**SQLite** en local/`kind` y **PostgreSQL en Neon** vía `DATABASE_URL` en la nube), acceso protegido con **PIN personal (`APP_ACCESS_PIN` + cookie `HttpOnly` HMAC-SHA256)** y el sistema de diseño editorial neutro de tu portfolio (`devsusana-portfolio`).
 2. **Una arquitectura DevOps / DevSecOps empresarial en 3 repositorios:**
    - Clúster **Kubernetes (`kind`) de 2 nodos** con aislamiento estricto (`infra` vs `apps`).
    - **ArgoCD** instalado vía Helm en el nodo `infra`.
@@ -57,7 +57,7 @@ flowchart TB
 
 ## 3. Mapa Completo de los 3 Repositorios y Cada Archivo
 
-Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` (actualmente **solo en local**, rama `main`, listos para subir a GitHub).
+Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` y están publicados en GitHub (rama `main`, sincronizados con `origin/main`).
 
 ### Repo 1: `devops-platform-config` — https://github.com/DEVSusana/devops-platform-config
 *(Infraestructura, Helm Chart genérico, runners y workflows reutilizables)*
@@ -65,6 +65,7 @@ Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` (actualmen
 devops-platform-config/
 ├── README.md
 ├── .github/workflows/
+│   ├── platform-ci.yml               # CI propio de IaC: Gitleaks -> helm lint/template -> trivy config
 │   ├── reusable-python-ci.yml        # Workflow reutilizable (workflow_call): Gitleaks -> pytest -> Docker -> Trivy -> GHCR
 │   └── reusable-ai-review.yml        # Workflow reutilizable (workflow_call): revisión automática de PRs con ai-factory
 ├── kind/
@@ -98,30 +99,31 @@ diet-tracker-api/
 ├── .github/workflows/
 │   ├── ci.yml                        # Llamador fino (15 líneas) -> usa reusable-python-ci.yml@main
 │   └── ai-review.yml                 # Llamador fino para PRs -> usa reusable-ai-review.yml@main
-├── Dockerfile                        # Multi-stage reutilizable: builder -> test (pytest) -> runtime (non-root)
+├── Dockerfile                        # Multi-stage reutilizable: builder -> test (pytest) -> runtime (non-root, PORT dinámico)
 ├── .dockerignore                     # Evita copiar .git, .env, .venv, cachés al contexto de build
 ├── .env.example                      # Plantilla de variables de entorno (SIN secretos reales)
-├── requirements.txt                  # Dependencias de producción (parcheadas: starlette>=1.3.1 -> 0 CVEs)
+├── requirements.txt                  # Dependencias de producción (starlette>=1.3.1, psycopg[binary]>=3.2.0 -> 0 CVEs)
 ├── requirements-dev.txt              # Dependencias de test (pytest)
 ├── app/
+│   ├── auth.py                       # Autenticación opcional por PIN (APP_ACCESS_PIN + cookie HttpOnly HMAC-SHA256)
 │   ├── config.py                     # Carga settings desde variables de entorno (Pydantic Settings)
 │   ├── models.py                     # Esquemas Pydantic (comidas, análisis IA, alertas, resumen diario, barcode)
 │   ├── repositories.py               # Protocol MealRepository (interfaz Clean Architecture para persistencia)
-│   ├── database.py                   # SQLiteMealRepository + provider get_meal_repository (FastAPI Depends)
-│   ├── main.py                       # Endpoints FastAPI, middleware CSP/OWASP, validación MIME/5MB y PWA
+│   ├── database.py                   # SQLiteMealRepository + PostgresMealRepository (auto por DATABASE_URL)
+│   ├── main.py                       # Endpoints FastAPI, middleware PIN/CSP/OWASP, validación MIME/5MB y PWA
 │   ├── services/
 │   │   ├── nutrition.py              # Reglas deterministas: carbs netos, carga glucémica y alerta de pico
 │   │   ├── gemini_nutrition.py       # Cliente HTTP a Gemini API (JSON estructurado + anti-prompt-injection)
 │   │   └── openfoodfacts.py          # Cliente asíncrono a Open Food Facts v2 (sin API key)
 │   └── static/
-│       ├── index.html                # PWA editorial (0 inline scripts / 0 onclick, CSP estricta)
-│       ├── styles.css                # Sistema de diseño neutro clonado de devsusana-portfolio (claro/oscuro)
-│       ├── app.js                    # Lógica cliente separada (fetch API, alertas, tema y registro de SW)
-│       ├── sw.js                     # Service Worker para caché de shell e instalabilidad PWA
+│       ├── index.html                # PWA editorial con pantalla de PIN (#pin-gate), cache-busting (?v=0.3.1) y 0 inline JS
+│       ├── styles.css                # Sistema de diseño neutro + regla [hidden] { display: none !important; }
+│       ├── app.js                    # Lógica cliente separada (auth/status, PIN login, fetch API, alertas, tema, SW)
+│       ├── sw.js                     # Service Worker (v4) para caché de shell e instalabilidad PWA
 │       ├── icon.svg                  # Icono vectorial de la PWA
 │       └── manifest.json             # Manifiesto PWA instalable en Android
 └── tests/
-    └── test_api.py                   # 8 tests automáticos con DI override (incluye CSP, SW, pan cristal, MIME)
+    └── test_api.py                   # 10 tests automáticos con DI override (incluye PIN auth, PostgreSQL factory, CSP, SW, MIME)
 ```
 
 ### Repo 3: `gitops-harness` — https://github.com/DEVSusana/gitops-harness
@@ -206,6 +208,59 @@ sequenceDiagram
 - **Por qué la etiqueta OCI `org.opencontainers.image.source`:** vincula automáticamente la imagen en GHCR con el repositorio público `DEVSusana/diet-tracker-api`, permitiendo que `GITHUB_TOKEN` publique sin tokens manuales y que Kubernetes haga `pull` público.
 - **Por qué ArgoCD Multi-Source (`diet-tracker-api-dev.yaml`):** ArgoCD junta dos repositorios a la vez sin duplicar nada: el **Helm Chart genérico** de `devops-platform-config` + el archivo de **valores de entorno** de `gitops-harness`. Además tiene `prune: true` y `selfHeal: true` (si alguien borra o modifica un Service o Deployment a mano, ArgoCD lo repara solo).
 - **Runner propio en el nodo `infra` (ARC):** el script `devops-platform-config/runners/install-arc.sh` instala Actions Runner Controller fijado al nodo `infra` (`workload=infra`). Cuando quieras que los jobs de GitHub corran dentro de tu clúster en vez de en la nube de GitHub, solo ejecutas `GITHUB_PAT="tu_pat" ./runners/install-arc.sh` y cambias `runs_on: arc-devops-lab` en `ci.yml`.
+
+### 4.6. Cómo funciona Producción 24/7 a Coste 0 € (Fase 5 — Render + Neon + GHCR)
+
+```mermaid
+flowchart LR
+    Mobile["Android 15 (PWA instalada)<br/>Cookie HttpOnly 30 días"] -->|"HTTPS + PIN"| Render["Render Free Tier<br/>ghcr.io/devsusana/diet-tracker-api:latest<br/>Puerto dinámico ${PORT:-8000}"]
+    Render -->|"DATABASE_URL (SSL)"| Neon["Neon PostgreSQL<br/>(Free Tier · Frankfurt)"]
+    Render -->|"GEMINI_API_KEY"| Gemini["Gemini API<br/>(gemini-2.5-flash)"]
+    Render -->|"Sin API key"| OFF["Open Food Facts v2"]
+```
+
+- **Misma imagen Docker para todo:** `Dockerfile` usa `uvicorn ${APP_MODULE} --host 0.0.0.0 --port ${PORT:-${APP_PORT}}`. Así la misma imagen publicada en GHCR sirve sin cambios en **Kubernetes** (`8000`), **Render** (`10000`) o **Hugging Face Spaces** (`7860`, alternativa gratuita que solo duerme tras 48 h).
+- **Persistencia dual sin tocar lógica de negocio (Clean Architecture):** `get_meal_repository()` comprueba `DATABASE_URL`:
+  - Si empieza por `postgres://` o `postgresql://` → usa `PostgresMealRepository` (`psycopg[binary]`) contra **Neon**.
+  - Si está vacía (local / `kind`) → usa `SQLiteMealRepository` en `/tmp/diet_tracker.db`.
+  - Puedes comprobar qué motor está activo en `/health` (`"storage": "postgres"` o `"sqlite"`).
+- **Seguridad del acceso por PIN (`APP_ACCESS_PIN`):**
+  - El middleware protege todas las rutas `/api/v1/*` (salvo `/api/v1/auth/*` y `/health`).
+  - El PIN se compara en tiempo constante (`hmac.compare_digest`) y **nunca** se guarda en claro en la cookie: se firma un token determinista **HMAC-SHA256** guardado en cookie `diet_tracker_session` (`HttpOnly`, `SameSite=Lax`, `Secure` automático al detectar `X-Forwarded-Proto: https`, validez 30 días).
+  - Al ser determinista a partir de `APP_ACCESS_PIN`, la sesión **sobrevive a los reinicios/*cold starts* de Render** y se invalida automáticamente en todos los dispositivos si cambias `APP_ACCESS_PIN` en Render.
+- **Actualización tras un `git push`:** GitHub Actions compila, pasa 10/10 tests + Trivy y actualiza `ghcr.io/devsusana/diet-tracker-api:latest` → en Render basta pulsar **Manual Deploy → Deploy latest image**.
+
+### 4.7. Índice de Todas las URLs del Proyecto (Para Estudiar y Consultar)
+
+#### Tus repositorios y pipelines (GitHub)
+| Recurso | URL |
+| :--- | :--- |
+| **Plataforma / Infra / CI reutilizable** | https://github.com/DEVSusana/devops-platform-config |
+| **Actions de Plataforma (`platform-ci.yml`)** | https://github.com/DEVSusana/devops-platform-config/actions |
+| **Microservicio Diet Tracker (`v0.3.1`)** | https://github.com/DEVSusana/diet-tracker-api |
+| **Actions de Diet Tracker (CI → GHCR)** | https://github.com/DEVSusana/diet-tracker-api/actions |
+| **Imagen pública en GHCR** | `ghcr.io/devsusana/diet-tracker-api:latest` |
+| **GitOps Harness + Documentación** | https://github.com/DEVSusana/gitops-harness |
+| **Manual de Arquitectura (este doc)** | https://github.com/DEVSusana/gitops-harness/blob/main/docs/ARCHITECTURE_AND_GUIDE.md |
+| **Playbook Didáctico y Supervivencia** | https://github.com/DEVSusana/gitops-harness/blob/main/docs/DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md |
+
+#### Servicios Cloud 0 € usados en Producción (Fase 5)
+| Servicio | Uso | URL |
+| :--- | :--- | :--- |
+| **Neon** | PostgreSQL serverless gratuito (`DATABASE_URL`) | https://neon.tech/ |
+| **Render** | Hosting Docker gratuito con HTTPS (`Existing Image`) | https://render.com/ |
+| **Google AI Studio** | Clave gratuita de Gemini API (`GEMINI_API_KEY`) | https://aistudio.google.com/apikey |
+| **Open Food Facts** | Base de datos abierta de códigos de barras | https://world.openfoodfacts.org/ |
+
+#### Repositorios de referencia de Eliezer (El reto original)
+| Recurso | URL |
+| :--- | :--- |
+| **Perfil GitHub** | https://github.com/elioxrome |
+| **Clúster K8s + ArgoCD (`kind`)** | https://github.com/elioxrome/argocd-kind-lab/tree/main |
+| **Microservicio FastAPI ejemplo** | https://github.com/elioxrome/mc-user-fastapi |
+| **Helm Chart genérico** | https://github.com/elioxrome/generic-charts-ms |
+| **Configuración de plataforma CI/CD** | https://github.com/elioxrome/eliox-platform-config |
+| **Harness GitOps** | https://github.com/elioxrome/eliox-gitops-harness |
 
 ---
 
@@ -374,9 +429,11 @@ done
 - [ ] **Fase 4 — DevSecOps completo + Job de IA + Pentesting:**
   - Integrar **Trivy**, **Gitleaks**, **Bandit** y **`ai-factory pr-review`** en el pipeline reutilizable.
   - Auditoría práctica **OWASP API Top 10** sobre `diet-tracker-api` y diagrama final `arquitectura-devops.png`.
-- [ ] **Fase 5 — Despliegue 24/7 a coste 0 €:**
-  - Conectar base de datos gratuita en la nube (Turso / Neon / Supabase) vía `DATABASE_URL`.
-  - Desplegar la misma imagen Docker 24/7 con HTTPS automático para usar la PWA desde Android 15.
+- [x] **Fase 5 — Despliegue 24/7 a coste 0 € (Producción real en Android 15):**
+  - Añadido `PostgresMealRepository` (`psycopg[binary]`) activado automáticamente por `DATABASE_URL` (**Neon PostgreSQL Free Tier**), manteniendo SQLite en local/`kind`.
+  - Añadido puerto dinámico (`${PORT:-${APP_PORT}}`) en el `Dockerfile` para compatibilidad con Render, Kubernetes y Hugging Face Spaces.
+  - Añadida protección por **PIN personal (`APP_ACCESS_PIN`)** con cookie `HttpOnly` firmada por HMAC-SHA256, pantalla de bloqueo `#pin-gate`, cache-busting (`?v=0.3.1`) y `Cache-Control: no-cache` en `/` y `/sw.js`.
+  - Desplegado en **Render Free Tier** desde `ghcr.io/devsusana/diet-tracker-api:latest` con HTTPS automático y listo como PWA en Android 15.
 
 ---
 
@@ -388,3 +445,5 @@ done
 | 2026-12-17 | Fase 1 | Creados los 3 repositorios en `/Users/susanacordobaserrano/devops-lab/`, levantado clúster `kind` de 2 nodos (`infra` + `apps`) y desplegado **ArgoCD** en `http://localhost:8080`. |
 | 2026-12-17 | Fase 2 | Construido `diet-tracker-api v0.2.0` (Gemini texto/foto + alertas de pico glucémico + Open Food Facts + PWA editorial + 8 tests), remediados 3 CVEs `HIGH` con Trivy, creado Helm Chart genérico con `envFromSecret` y desplegado en el nodo `apps` (`http://localhost:8081`). |
 | 2026-12-17 | Fase 3 | Publicados los 3 repos en GitHub, workflows reutilizables (`workflow_call`) en verde publicando `ghcr.io/devsusana/diet-tracker-api:latest`, ArgoCD Multi-Source en estado `Synced` + `Healthy` desplegando desde GHCR al nodo `apps`, y config de ARC runner lista para el nodo `infra`. |
+| 2026-12-18 | Fase 3+ | Corregido `reusable-ai-review.yml` (evaluación de `GEMINI_API_KEY` vía `env:` en shell) y añadido `platform-ci.yml` en `devops-platform-config` (`Gitleaks` + `helm lint` + `trivy config` en verde en 13 s). |
+| 2026-12-20 | Fase 5 | Publicado `diet-tracker-api v0.3.1` con PostgreSQL (`DATABASE_URL` en Neon), puerto dinámico `${PORT:-8000}`, PIN personal (`APP_ACCESS_PIN` + cookie `HttpOnly` HMAC-SHA256), 10/10 tests, cache-busting PWA y despliegue 24/7 en **Render Free Tier** con HTTPS. |

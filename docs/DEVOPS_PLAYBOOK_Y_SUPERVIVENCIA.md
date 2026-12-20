@@ -246,6 +246,24 @@ helm upgrade --install diet-tracker-api /Users/susanacordobaserrano/devops-lab/d
   kubectl -n argocd annotate application diet-tracker-api-dev argocd.argoproj.io/refresh=hard --overwrite
   ```
 
+#### Fallo 12: GitHub Actions falla en `0s` con *"This run likely failed because of a workflow file issue"*
+- **Causa real que vivimos en `reusable-ai-review.yml`:** GitHub Actions prohíbe leer el contexto `secrets` dentro de una condición `if:` a nivel de paso (`if: secrets.GEMINI_API_KEY != ''`).
+- **Solución:** pasar el secreto por `env:` y comprobarlo en shell dentro de `run:`:
+  ```yaml
+  env:
+    GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  run: |
+    if [ -z "${GEMINI_API_KEY:-}" ]; then exit 0; fi
+  ```
+
+#### Fallo 13: Tras desplegar cambios en la PWA se ven elementos `hidden` o datos `undefined` en el móvil
+- **Causas reales que vivimos en Fase 5:**
+  1. En CSS, una regla de clase con `display: flex` (como `.container`) tiene más especificidad que el atributo HTML `hidden`, impidiendo que el elemento se oculte.
+  2. Chrome móvil y el Service Worker pueden mezclar un `index.html` nuevo con `styles.css` / `app.js` antiguos cacheados.
+- **Solución aplicada:**
+  1. Añadir la regla global `[hidden] { display: none !important; }` en `styles.css`.
+  2. Versionar los assets estáticos en `index.html` (`/static/styles.css?v=0.3.1`, `/static/app.js?v=0.3.1`), subir `CACHE_NAME` en `sw.js` y servir `/` y `/sw.js` con `Cache-Control: no-cache`.
+
 ---
 
 ## Capítulo 5 — Cómo Defender Esto en una Entrevista DevOps / DevSecOps
