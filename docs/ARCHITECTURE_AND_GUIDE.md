@@ -426,9 +426,10 @@ done
   - Imagen `ghcr.io/devsusana/diet-tracker-api:latest` publicada automáticamente en **GHCR**.
   - Manifiesto Multi-Source de **ArgoCD** (`gitops-harness/argocd/diet-tracker-api-dev.yaml`) sincronizado (`Synced` + `Healthy`) desplegando desde GHCR al nodo `apps`.
   - Script y values de **Actions Runner Controller (ARC)** (`devops-platform-config/runners/`) listos para ejecutar los jobs de CI en el nodo `infra` cuando quieras activar tu `GITHUB_PAT`.
-- [ ] **Fase 4 — DevSecOps completo + Job de IA + Pentesting:**
-  - Integrar **Trivy**, **Gitleaks**, **Bandit** y **`ai-factory pr-review`** en el pipeline reutilizable.
-  - Auditoría práctica **OWASP API Top 10** sobre `diet-tracker-api` y diagrama final `arquitectura-devops.png`.
+- [x] **Fase 4 — DevSecOps completo + Job de IA + Pentesting (OWASP API Top 10):**
+  - Integrado **Bandit SAST** (`sast_bandit`, `-ll -ii`) en el workflow reutilizable `devops-platform-config/.github/workflows/reusable-python-ci.yml` junto a **Gitleaks**, **Trivy** y **`ai-factory pr-review`**.
+  - Auditoría práctica **OWASP API Top 10 (2023)** sobre `diet-tracker-api`: añadidos rate limiting anti fuerza bruta en `/api/v1/auth/login` (`429 Too Many Requests`, API2/API4) y protección con PIN de `/docs`, `/redoc` y `/openapi.json` en producción (API9), con 12/12 tests `pytest` en verde.
+  - Informe completo en [OWASP_SECURITY_AUDIT.md](./OWASP_SECURITY_AUDIT.md) y diagrama visual `arquitectura-devops.png` en la raíz de `gitops-harness`.
 - [x] **Fase 5 — Despliegue 24/7 a coste 0 € (Producción real en Android 15):**
   - Añadido `PostgresMealRepository` (`psycopg[binary]`) activado automáticamente por `DATABASE_URL` (**Neon PostgreSQL Free Tier**), manteniendo SQLite en local/`kind`.
   - Añadido puerto dinámico (`${PORT:-${APP_PORT}}`) en el `Dockerfile` para compatibilidad con Render, Kubernetes y Hugging Face Spaces.
@@ -447,3 +448,4 @@ done
 | 2026-12-17 | Fase 3 | Publicados los 3 repos en GitHub, workflows reutilizables (`workflow_call`) en verde publicando `ghcr.io/devsusana/diet-tracker-api:latest`, ArgoCD Multi-Source en estado `Synced` + `Healthy` desplegando desde GHCR al nodo `apps`, y config de ARC runner lista para el nodo `infra`. |
 | 2026-12-18 | Fase 3+ | Corregido `reusable-ai-review.yml` (evaluación de `GEMINI_API_KEY` vía `env:` en shell) y añadido `platform-ci.yml` en `devops-platform-config` (`Gitleaks` + `helm lint` + `trivy config` en verde en 13 s). |
 | 2026-12-20 | Fase 5 | Publicado `diet-tracker-api v0.3.1` con PostgreSQL (`DATABASE_URL` en Neon), puerto dinámico `${PORT:-8000}`, PIN personal (`APP_ACCESS_PIN` + cookie `HttpOnly` HMAC-SHA256), 10/10 tests, cache-busting PWA y despliegue 24/7 en **Render Free Tier** con HTTPS. |
+| 2026-12-20 | Fase 4 | Añadido **Bandit SAST** al CI reutilizable, remediados hallazgos OWASP API2/API4 (rate limiting en login) y API9 (protección de `/docs` y `/openapi.json` con PIN) en `diet-tracker-api v0.4.0` (12/12 tests), redactado `OWASP_SECURITY_AUDIT.md` y generado `arquitectura-devops.png`. |

@@ -5,6 +5,9 @@ GitOps orchestrator repository watched by **ArgoCD**.
 > **Documentación completa:**
 > - **Arquitectura y Chuleta de Comandos:** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
 > - **Manual Didáctico y Guía de Supervivencia (Sin IA):** [docs/DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md](docs/DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md)
+> - **Auditoría de Seguridad OWASP API Top 10:** [docs/OWASP_SECURITY_AUDIT.md](docs/OWASP_SECURITY_AUDIT.md)
+
+![Arquitectura DevOps / DevSecOps](./arquitectura-devops.png)
 
 ## Role in the 3-Repo Architecture
 
