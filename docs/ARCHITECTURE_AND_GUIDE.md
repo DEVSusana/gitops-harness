@@ -468,3 +468,17 @@ done
 | 2026-12-20 | Resiliencia `v0.5.2` | Cambiado modelo por defecto a `gemini-3.1-flash-lite` y añadida cadena automática de *fallback* ante errores `503`/`429`/`404` de Gemini. |
 | 2026-12-21 | CD + UX `v0.6.1` | Conectado **CD automático a Render** (`RENDER_DEPLOY_HOOK_URL` en `reusable-python-ci.yml`), detalle desplegable de comidas con alertas/ingredientes persistidos en Neon, etiquetas en español, semáforos independientes de glucemia y calorías, y fix de icono calendario en modo oscuro. |
 | 2026-12-21 | Multiusuario `v0.8.0` | Evolución a app **multiusuario privada** (`Usuario + PIN` con `scrypt`, `INVITE_CODE`, aislamiento OWASP API1 BOLA), perfiles de salud por persona (`diabetes`, `prediabetes`, `weight_loss`, `general`), asistente **Gemini de objetivos personalizados** (`/api/v1/profile/suggest-goals`), botón `Objetivos` en barra superior y 14/14 tests en verde con CD automático a Render. |
+
+---
+
+## 8. Decisiones de Escala y Mejoras Futuras (De Coste 0 € a Escala Empresarial)
+
+Decisiones conscientes tomadas para mantener **coste 0 € y simplicidad operativa** hoy, junto con cómo evolucionaría cada pieza si el sistema escalara a miles de usuarios o múltiples réplicas en Kubernetes:
+
+| Área | Implementación actual (Coste 0 €) | Evolución a escala empresarial |
+| :--- | :--- | :--- |
+| **Migraciones de BD** | Migraciones idempotentes en arranque (`CREATE TABLE IF NOT EXISTS` + `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`). | Versionado formal de esquema y *rollbacks* con **Alembic**. |
+| **Rate Limiting y Conexiones BD** | `LoginRateLimiter` en memoria del proceso y conexión directa `psycopg` a Neon por petición. | Estado distribuido en **Redis** (para múltiples réplicas) + pool de conexiones con **`psycopg_pool`**. |
+| **Observabilidad** | Logs estándar de Uvicorn + probe `/health` (versión y motor de almacenamiento). | Logs estructurados en **JSON**, métricas **Prometheus (`/metrics`)**, dashboards en **Grafana** y trazas OpenTelemetry. |
+| **Runners CI en K8s (`infra`)** | Manifiestos de **Actions Runner Controller (ARC)** preparados en `devops-platform-config/runners/` y CI ejecutándose en `ubuntu-latest`. | Activar ARC con `GITHUB_PAT` y cambiar `runs_on: arc-devops-lab` para ejecutar los jobs dentro del nodo `infra` del clúster. |
+| **Revisión IA en PRs** | Workflow reutilizable `reusable-ai-review.yml` conectado en `diet-tracker-api`. | Configurar `GEMINI_API_KEY` como secret en GitHub Actions y validar `ai-factory pr-review` en Pull Requests reales. |
