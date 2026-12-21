@@ -1,6 +1,6 @@
 # Auditoría de Seguridad DevSecOps & OWASP API Top 10 (2023)
 
-Informe práctico de seguridad aplicada sobre **`diet-tracker-api` (`v0.4.0`)**, el Helm Chart genérico de **`devops-platform-config`** y la arquitectura GitOps de **`gitops-harness`**.
+Informe práctico de seguridad aplicada sobre **`diet-tracker-api` (`v0.8.0`)**, el Helm Chart genérico de **`devops-platform-config`** y la arquitectura GitOps de **`gitops-harness`**.
 
 ---
 
@@ -20,8 +20,8 @@ Informe práctico de seguridad aplicada sobre **`diet-tracker-api` (`v0.4.0`)**,
 
 | Código OWASP | Riesgo | Estado | Control / Evidencia en `diet-tracker-api` |
 | :--- | :--- | :--- | :--- |
-| **API1:2023** | Broken Object Level Authorization | Mitigado | Aplicación monousuario privada protegida por `APP_ACCESS_PIN`; todas las rutas `/api/v1/*` requieren sesión válida. |
-| **API2:2023** | Broken Authentication | **Hallazgo remediado (`v0.4.0`)** | Cookie `HttpOnly` + `SameSite=Lax` + `Secure` (tras HTTPS/proxy), token **HMAC-SHA256** (nunca PIN en claro), comparación constante (`hmac.compare_digest`) y **rate limiting** de 5 fallos / 5 min por IP (`429 Too Many Requests`). |
+| **API1:2023** | Broken Object Level Authorization (BOLA) | **Mitigado y verificado (`v0.7.0`)** | Arquitectura multiusuario con aislamiento estricto por `user_id` en todas las consultas (`WHERE id = %s AND user_id = %s`), verificado con el test automático `test_multiuser_bola_isolation_and_personalized_goals`. |
+| **API2:2023** | Broken Authentication | **Hallazgo remediado (`v0.4.0`–`v0.7.0`)** | PIN hasheado con **`scrypt` + salt aleatorio**, registro cerrado con `INVITE_CODE`, cookie `HttpOnly` + `SameSite=Lax` + `Secure` firmada con **HMAC-SHA256**, comparación constante (`hmac.compare_digest`) y **rate limiting** de 5 fallos / 5 min por IP (`429 Too Many Requests`) en login y registro. |
 | **API3:2023** | Broken Object Property Level Authorization | Mitigado | Esquemas Pydantic estrictos (`MealCreate`, `MealAnalyzeRequest`, `PinLoginRequest`) con rangos numéricos y `Literal` cerrados. |
 | **API4:2023** | Unrestricted Resource Consumption | **Hallazgo remediado (`v0.4.0`)** | Límite de subida de fotos `5 MB` (`413`), longitud máxima de texto `400` chars, validación MIME (`image/jpeg`, `image/png`, `image/webp`) y rate limiting en `/api/v1/auth/login`. |
 | **API5:2023** | Broken Function Level Authorization | Mitigado | Middleware centralizado protege todo `/api/v1/*` excepto `/api/v1/auth/*`. |

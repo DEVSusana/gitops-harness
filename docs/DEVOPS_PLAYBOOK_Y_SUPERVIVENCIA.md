@@ -262,7 +262,15 @@ helm upgrade --install diet-tracker-api /Users/susanacordobaserrano/devops-lab/d
   2. Chrome móvil y el Service Worker pueden mezclar un `index.html` nuevo con `styles.css` / `app.js` antiguos cacheados.
 - **Solución aplicada:**
   1. Añadir la regla global `[hidden] { display: none !important; }` en `styles.css`.
-  2. Versionar los assets estáticos en `index.html` (`/static/styles.css?v=0.3.1`, `/static/app.js?v=0.3.1`), subir `CACHE_NAME` en `sw.js` y servir `/` y `/sw.js` con `Cache-Control: no-cache`.
+  2. Versionar los assets estáticos en `index.html` (`/static/styles.css?v=0.8.0`, `/static/app.js?v=0.8.0`), subir `CACHE_NAME` en `sw.js` y servir `/` y `/sw.js` con `Cache-Control: no-cache`.
+
+#### Fallo 14: El icono nativo de `<input type="date">` se queda negro en modo oscuro
+- **Causa real que vivimos en `v0.6.0`:** poner `color-scheme: dark` ya hace que Chrome pinte el icono del calendario en blanco; añadir además `filter: invert(0.85)` produce una **doble inversión** y lo vuelve a poner negro.
+- **Solución:** usar únicamente `color-scheme: dark;` en `[data-theme="dark"] .date-input` sin `filter: invert`.
+
+#### Fallo 15: La API externa de IA (Gemini) devuelve `503 Service Unavailable` puntual
+- **Causa real que vivimos en `v0.5.2`:** saturación temporal en un modelo concreto (`gemini-2.5-flash`) en los servidores de Google.
+- **Solución (patrón de resiliencia):** implementar una **cadena automática de *fallback* entre modelos** (`gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`) que reintenta con el siguiente modelo ante `503`, `429` o `404`.
 
 ---
 

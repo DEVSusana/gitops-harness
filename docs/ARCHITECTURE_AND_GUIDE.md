@@ -9,7 +9,7 @@ Guía completa, de principio a fin, para entender **al dedillo** qué tienes mon
 ## 1. Visión General: Qué Has Construido Hasta Ahora
 
 Has unido dos objetivos en un solo proyecto real a **coste 0 €**:
-1. **Un producto real útil cada día (`diet-tracker-api` v0.3.1):** app web/PWA en producción 24/7 a coste 0 € para controlar una dieta para prediabetes donde escribes en lenguaje natural (*"me he comido un bocadillo de jamón con pan cristal"*) o subes una foto del plato, **Gemini API** desglosa nutrientes e índice glucémico y tu backend calcula de forma determinista si hay **riesgo de pico de azúcar** antes de guardar. Incluye búsqueda por código de barras con **Open Food Facts**, persistencia dual (**SQLite** en local/`kind` y **PostgreSQL en Neon** vía `DATABASE_URL` en la nube), acceso protegido con **PIN personal (`APP_ACCESS_PIN` + cookie `HttpOnly` HMAC-SHA256)** y el sistema de diseño editorial neutro de tu portfolio (`devsusana-portfolio`).
+1. **Un producto real útil cada día (`diet-tracker-api` v0.8.0):** app web/PWA **multiusuario privada** en producción 24/7 a coste 0 € donde cada persona tiene su propio perfil de salud (**Diabetes**, **Prediabetes**, **Pérdida de peso** o **Nutrición y macros**), sus propios objetivos diarios (calculados con **Gemini** o ajustados a mano) y su historial aislado. Permite describir comidas en texto natural o foto (**Gemini API** con cadena automática de *fallback* entre modelos), alertas de pico de azúcar con detalle desplegable, calorías y macros, búsqueda por código de barras (**Open Food Facts**), persistencia dual (**SQLite** en local/`kind` y **PostgreSQL en Neon** vía `DATABASE_URL`), acceso seguro (`Usuario + PIN` con `scrypt` + `INVITE_CODE` + cookie `HttpOnly` HMAC-SHA256) y **CD automático a Render** en cada `git push` a `main`.
 2. **Una arquitectura DevOps / DevSecOps empresarial en 3 repositorios:**
    - Clúster **Kubernetes (`kind`) de 2 nodos** con aislamiento estricto (`infra` vs `apps`).
    - **ArgoCD** instalado vía Helm en el nodo `infra`.
@@ -228,7 +228,22 @@ flowchart LR
   - El middleware protege todas las rutas `/api/v1/*` (salvo `/api/v1/auth/*` y `/health`).
   - El PIN se compara en tiempo constante (`hmac.compare_digest`) y **nunca** se guarda en claro en la cookie: se firma un token determinista **HMAC-SHA256** guardado en cookie `diet_tracker_session` (`HttpOnly`, `SameSite=Lax`, `Secure` automático al detectar `X-Forwarded-Proto: https`, validez 30 días).
   - Al ser determinista a partir de `APP_ACCESS_PIN`, la sesión **sobrevive a los reinicios/*cold starts* de Render** y se invalida automáticamente en todos los dispositivos si cambias `APP_ACCESS_PIN` en Render.
-- **Actualización tras un `git push`:** GitHub Actions compila, pasa 10/10 tests + Trivy y actualiza `ghcr.io/devsusana/diet-tracker-api:latest` → en Render basta pulsar **Manual Deploy → Deploy latest image**.
+- **Actualización 100 % automática tras un `git push` (CD sin intervención manual):** `reusable-python-ci.yml` incluye el paso final **`Trigger CD Deploy Hook (Render)`** (usando el secreto `RENDER_DEPLOY_HOOK_URL` en GitHub Actions). En cuanto `Gitleaks` + `Bandit SAST` + `14/14 pytest` + `Trivy` + push a GHCR terminan en verde en `main`, GitHub lanza automáticamente un `POST` al Deploy Hook de Render para desplegar la nueva imagen en ~1 minuto.
+
+### 4.8. Arquitectura Multiusuario, Aislamiento BOLA (OWASP API1) y Migraciones Seguras (`v0.6.0`–`v0.8.0`)
+
+- **Cuentas privadas con `scrypt` + `INVITE_CODE` (`app/auth.py`):**
+  - Los PINs de usuario nunca se guardan en claro: se hashean con **`hashlib.scrypt`** (parámetros `n=16384, r=8, p=1`) + *salt* aleatorio de 16 bytes (librería estándar de Python, 0 dependencias extra).
+  - El registro (`/api/v1/auth/register`) exige `INVITE_CODE` (con *fallback* a `APP_ACCESS_PIN`) para evitar que desconocidos de internet creen cuentas y consuman tu cuota de `GEMINI_API_KEY`.
+  - La sesión usa una cookie `HttpOnly` + `SameSite=Lax` + `Secure` firmada con HMAC-SHA256 (`user_id:username:firma`) que sobrevive a los reinicios/*cold starts* de Render.
+- **Aislamiento estricto por usuario (OWASP API1 — BOLA):**
+  - Todas las operaciones (`create_meal`, `list_meals`, `delete_meal`, `get_daily_summary`, `update_user_goals`) filtran obligatoriamente por `user_id` extraído de la cookie firmada (`DELETE FROM meals WHERE id = %s AND user_id = %s`).
+  - Cada usuario tiene su propio `health_profile` (`diabetes`, `prediabetes`, `weight_loss`, `general`) y sus 7 objetivos diarios (calorías, proteína, grasas, fibra, carbs netos, carga glucémica y límite por comida), que **Gemini** puede calcular automáticamente vía `POST /api/v1/profile/suggest-goals` y además se inyectan en el prompt de análisis de comidas.
+- **Migraciones automáticas sin pérdida de datos (`app/database.py`):**
+  - Al arrancar (`lifespan` → `repo.init()`), el backend ejecuta `CREATE TABLE IF NOT EXISTS` y `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` (PostgreSQL) / `PRAGMA table_info` (SQLite) para añadir nuevas columnas (`user_id`, `health_profile`, `alert_message`, `advice`, `ingredients_json`) sin borrar ninguna comida existente en Neon.
+  - La primera cuenta registrada hereda automáticamente las comidas previas con `user_id IS NULL`.
+- **Resiliencia con Gemini API (`app/services/gemini_nutrition.py`):**
+  - Usa por defecto `gemini-3.1-flash-lite` con **cadena automática de *fallback*** (`gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`) si un modelo responde `503`, `429` o `404`.
 
 ### 4.7. Índice de Todas las URLs del Proyecto (Para Estudiar y Consultar)
 
@@ -450,3 +465,6 @@ done
 | 2026-12-20 | Fase 5 | Publicado `diet-tracker-api v0.3.1` con PostgreSQL (`DATABASE_URL` en Neon), puerto dinámico `${PORT:-8000}`, PIN personal (`APP_ACCESS_PIN` + cookie `HttpOnly` HMAC-SHA256), 10/10 tests, cache-busting PWA y despliegue 24/7 en **Render Free Tier** con HTTPS. |
 | 2026-12-20 | Fase 4 | Añadido **Bandit SAST** al CI reutilizable, remediados hallazgos OWASP API2/API4 (rate limiting en login), API9 (protección de `/docs` y `/openapi.json` con PIN) y Bandit `B108` (`tempfile.gettempdir()`) en `diet-tracker-api v0.4.0` (12/12 tests), redactado `OWASP_SECURITY_AUDIT.md` y generado `arquitectura-devops.png`. |
 | 2026-12-20 | Producto `v0.5.1` | Añadido seguimiento completo de calorías, proteína, grasas, fibra y selector de fecha en `diet-tracker-api`, con objetivos personalizados orientados a saciedad y prediabetes (`1750 kcal`, `110 g` proteína, `30 g` fibra, `115 g` carbs netos), publicado en GHCR. |
+| 2026-12-20 | Resiliencia `v0.5.2` | Cambiado modelo por defecto a `gemini-3.1-flash-lite` y añadida cadena automática de *fallback* ante errores `503`/`429`/`404` de Gemini. |
+| 2026-12-21 | CD + UX `v0.6.1` | Conectado **CD automático a Render** (`RENDER_DEPLOY_HOOK_URL` en `reusable-python-ci.yml`), detalle desplegable de comidas con alertas/ingredientes persistidos en Neon, etiquetas en español, semáforos independientes de glucemia y calorías, y fix de icono calendario en modo oscuro. |
+| 2026-12-21 | Multiusuario `v0.8.0` | Evolución a app **multiusuario privada** (`Usuario + PIN` con `scrypt`, `INVITE_CODE`, aislamiento OWASP API1 BOLA), perfiles de salud por persona (`diabetes`, `prediabetes`, `weight_loss`, `general`), asistente **Gemini de objetivos personalizados** (`/api/v1/profile/suggest-goals`), botón `Objetivos` en barra superior y 14/14 tests en verde con CD automático a Render. |
