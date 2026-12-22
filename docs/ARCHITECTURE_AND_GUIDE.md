@@ -64,10 +64,12 @@ Los 3 repositorios viven en `/Users/susanacordobaserrano/devops-lab/` y están p
 ```text
 devops-platform-config/
 ├── README.md
-├── .github/workflows/
-│   ├── platform-ci.yml               # CI propio de IaC: Gitleaks -> helm lint/template -> trivy config
-│   ├── reusable-python-ci.yml        # Workflow reutilizable (workflow_call): Gitleaks -> pytest -> Docker -> Trivy -> GHCR
-│   └── reusable-ai-review.yml        # Workflow reutilizable (workflow_call): revisión automática de PRs con ai-factory
+├── .github/
+│   ├── dependabot.yml                # Actualización semanal automática de GitHub Actions
+│   └── workflows/
+│       ├── platform-ci.yml           # CI de IaC: Gitleaks -> helm lint/template -> Trivy Config (0.77.0) + SARIF
+│       ├── reusable-python-ci.yml    # Workflow reutilizable: Gitleaks -> Bandit -> pytest -> Docker -> Trivy (SARIF) -> SBOM -> GHCR -> Cosign OIDC
+│       └── reusable-ai-review.yml    # Workflow reutilizable: revisión automática de PRs con ai-factory (ref parametrizable)
 ├── kind/
 │   ├── cluster-config.yaml           # Define los 2 nodos (infra + apps) y mapeo de puertos 8080/8081
 │   └── create-cluster.sh             # Script idempotente para crear el clúster kind devops-lab
@@ -75,17 +77,19 @@ devops-platform-config/
 │   ├── values-infra.yaml             # Values de Helm: fija ArgoCD al nodo infra, NodePort 30080 y networkPolicy=false
 │   └── install-argocd.sh             # Instala/actualiza ArgoCD con Helm y muestra usuario y password
 ├── runners/
-│   ├── values-runner-infra.yaml      # Config de Actions Runner Controller (ARC) fijado al nodo infra
+│   ├── values-runner-infra.yaml      # Config de ARC fijado al nodo infra (actions-runner:2.323.0 pinneado)
 │   └── install-arc.sh                # Script para instalar runners de GitHub Actions dentro de tu nodo infra
 └── charts/
-    └── generic-microservice/         # Helm Chart REUTILIZABLE para cualquier microservicio HTTP/FastAPI
-        ├── Chart.yaml                # Metadatos y versión del chart (v0.1.0)
-        ├── values.yaml               # Valores por defecto seguros (nodeSelector apps, non-root, RO rootFS, probes)
+    └── generic-microservice/         # Helm Chart REUTILIZABLE (v0.2.0) para cualquier microservicio HTTP/FastAPI
+        ├── Chart.yaml                # Metadatos y versión del chart (v0.2.0)
+        ├── values.yaml               # Valores por defecto seguros (nodeSelector apps, non-root, RO rootFS, NetworkPolicy, PDB, probes)
         └── templates/
             ├── _helpers.tpl          # Macros reutilizables para nombres y labels estándar K8s
             ├── serviceaccount.yaml   # ServiceAccount sin automontaje de token (mínimo privilegio)
             ├── configmap.yaml        # Inyecta variables no sensibles (.Values.env)
-            ├── deployment.yaml       # Deployment endurecido + ConfigMap + Secret opcional + /tmp emptyDir
+            ├── deployment.yaml       # Deployment endurecido (automount=false, RO rootFS, seccomp) + ConfigMap + Secret opcional + /tmp emptyDir
+            ├── networkpolicy.yaml    # NetworkPolicy default-deny (ingreso en containerPort; egreso DNS + 443/5432)
+            ├── pdb.yaml              # PodDisruptionBudget opcional para despliegues multi-réplica
             └── service.yaml          # Service ClusterIP o NodePort apuntando al puerto http (8000)
 ```
 
@@ -131,14 +135,20 @@ diet-tracker-api/
 ```text
 gitops-harness/
 ├── README.md                         # Índice principal del harness
+├── .github/
+│   ├── dependabot.yml                # Actualización semanal automática de GitHub Actions
+│   └── workflows/
+│       └── gitops-ci.yml             # CI GitOps: Gitleaks + sintaxis YAML + bloqueo de :latest + Trivy Config (SARIF)
 ├── argocd/
-│   └── diet-tracker-api-dev.yaml     # ArgoCD Multi-Source Application (une Helm Chart + values de dev)
+│   ├── appproject-apps.yaml          # AppProject de mínimo privilegio (restringe repos, namespace apps y recursos)
+│   └── diet-tracker-api-dev.yaml     # ArgoCD Multi-Source Application (usa apps-project + PSA restricted en namespace apps)
 ├── environments/
 │   └── dev/
-│       └── diet-tracker-api-values.yaml  # Valores de dev apuntando a ghcr.io/devsusana/diet-tracker-api:latest
+│       └── diet-tracker-api-values.yaml  # Valores de dev con tag SHA inmutable (nunca :latest) y NetworkPolicy activa
 └── docs/
     ├── ARCHITECTURE_AND_GUIDE.md     # Esta documentación maestra
-    └── DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md  # Manual didáctico desde cero + 11 averías reales sin IA
+    ├── OWASP_SECURITY_AUDIT.md       # Auditoría DevSecOps, Supply Chain y OWASP API Top 10
+    └── DEVOPS_PLAYBOOK_Y_SUPERVIVENCIA.md  # Manual didáctico desde cero + averías reales sin IA
 ```
 
 ---
@@ -468,6 +478,7 @@ done
 | 2026-12-20 | Resiliencia `v0.5.2` | Cambiado modelo por defecto a `gemini-3.1-flash-lite` y añadida cadena automática de *fallback* ante errores `503`/`429`/`404` de Gemini. |
 | 2026-12-21 | CD + UX `v0.6.1` | Conectado **CD automático a Render** (`RENDER_DEPLOY_HOOK_URL` en `reusable-python-ci.yml`), detalle desplegable de comidas con alertas/ingredientes persistidos en Neon, etiquetas en español, semáforos independientes de glucemia y calorías, y fix de icono calendario en modo oscuro. |
 | 2026-12-21 | Multiusuario `v0.8.0` | Evolución a app **multiusuario privada** (`Usuario + PIN` con `scrypt`, `INVITE_CODE`, aislamiento OWASP API1 BOLA), perfiles de salud por persona (`diabetes`, `prediabetes`, `weight_loss`, `general`), asistente **Gemini de objetivos personalizados** (`/api/v1/profile/suggest-goals`), botón `Objetivos` en barra superior y 14/14 tests en verde con CD automático a Render. |
+| 2026-12-22 | Hardening DevSecOps `v0.9.0` | Auditoría integral y remediación de brechas DevSecOps: expiración `exp` firmada en cookie de sesión, rate limiting dual IP/usuario con `X-Forwarded-For` anti-spoofing, validación de *magic bytes* en fotos y saneamiento de errores `502` (18 tests); Trivy `0.77.0` + subida **SARIF** a GitHub Code Scanning + **SBOM CycloneDX** + firma **Cosign OIDC**; Helm Chart `v0.2.0` con `NetworkPolicy` y `PodDisruptionBudget`; `AppProject` dedicado (`apps-project`) + Pod Security Admission `restricted` + CI en `gitops-harness` bloqueando `:latest` + Dependabot en los 3 repositorios. |
 | 2026-12-21 | Guardrail IA `v0.8.1` | Añadido *guardrail* `is_food` en `gemini_nutrition.py` (y eliminados ejemplos concretos del *system prompt*) para rechazar con `400` entradas no alimentarias (pasos, preguntas, fotos ajenas) sin alucinar platos (15/15 tests en verde). |
 
 ---

@@ -10,7 +10,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
+  project: apps-project
   sources:
     - repoURL: https://github.com/DEVSusana/devops-platform-config.git
       targetRevision: main
@@ -29,5 +29,11 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        # Enforce Kubernetes Pod Security Standards (Restricted) at namespace admission level
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted
     syncOptions:
       - CreateNamespace=true

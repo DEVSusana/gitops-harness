@@ -1,0 +1,34 @@
+# Least-privilege ArgoCD AppProject for application workloads in namespace 'apps'
+# Apply before (or alongside) diet-tracker-api-dev.yaml:
+#   kubectl apply -f argocd/appproject-apps.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps-project
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Least-privilege GitOps project for stateless microservices in namespace apps
+  sourceRepos:
+    - https://github.com/DEVSusana/devops-platform-config.git
+    - https://github.com/DEVSusana/gitops-harness.git
+  destinations:
+    - namespace: apps
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: policy
+      kind: PodDisruptionBudget

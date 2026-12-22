@@ -3,8 +3,9 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/devsusana/diet-tracker-api
-  tag: "latest"
-  pullPolicy: Always
+  # Immutable 7-char Git SHA tag published by CI to GHCR (never use :latest in GitOps)
+  tag: "60d5092"
+  pullPolicy: IfNotPresent
 
 service:
   type: NodePort
@@ -16,13 +17,19 @@ service:
 nodeSelector:
   workload: apps
 
+networkPolicy:
+  enabled: true
+  allowEgressPorts:
+    - 443
+    - 5432
+
 env:
   APP_NAME: diet-tracker-api
-  APP_VERSION: "0.2.0"
+  APP_VERSION: "0.9.0"
   DATABASE_PATH: /tmp/diet_tracker.db
-  DAILY_CARB_LIMIT_G: "130.0"
-  DAILY_GLYCEMIC_LOAD_LIMIT: "80.0"
-  MEAL_CARB_LIMIT_G: "45.0"
+  DAILY_CARB_LIMIT_G: "115.0"
+  DAILY_GLYCEMIC_LOAD_LIMIT: "75.0"
+  MEAL_CARB_LIMIT_G: "40.0"
 
 # Create this secret locally (never commit keys):
 # kubectl -n apps create secret generic diet-tracker-secrets --from-literal=GEMINI_API_KEY="TU_KEY"
