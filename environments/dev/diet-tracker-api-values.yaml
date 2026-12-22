@@ -17,11 +17,11 @@ service:
 nodeSelector:
   workload: apps
 
+# Secure default in the Helm chart is networkPolicy.enabled=true (for Calico/Cilium in prod).
+# Disabled only in local 2-node kind dev because kindnet drops cross-node NodePort traffic
+# (same reason argocd/values-infra.yaml sets global.networkPolicy.create=false).
 networkPolicy:
-  enabled: true
-  allowEgressPorts:
-    - 443
-    - 5432
+  enabled: false
 
 env:
   APP_NAME: diet-tracker-api
