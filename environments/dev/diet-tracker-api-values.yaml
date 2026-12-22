@@ -4,7 +4,7 @@ replicaCount: 1
 image:
   repository: ghcr.io/devsusana/diet-tracker-api
   # Immutable 7-char Git SHA tag published by CI to GHCR (never use :latest in GitOps)
-  tag: "60d5092"
+  tag: "04b1bfa"
   pullPolicy: IfNotPresent
 
 service:
