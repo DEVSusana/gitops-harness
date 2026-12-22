@@ -272,6 +272,10 @@ helm upgrade --install diet-tracker-api /Users/susanacordobaserrano/devops-lab/d
 - **Causa real que vivimos en `v0.5.2`:** saturación temporal en un modelo concreto (`gemini-2.5-flash`) en los servidores de Google.
 - **Solución (patrón de resiliencia):** implementar una **cadena automática de *fallback* entre modelos** (`gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`) que reintenta con el siguiente modelo ante `503`, `429` o `404`.
 
+#### Fallo 16: El LLM alucina un plato inventado cuando el usuario escribe algo que no es comida
+- **Causa real que vivimos en `v0.8.0`:** forzar `responseMimeType: "application/json"` con un esquema obligatorio de comida (sin vía de escape) y con un ejemplo concreto dentro del *system prompt* provoca que el modelo invente una comida ante entradas como *"he dado 10.000 pasos"*.
+- **Solución (guardrail de IA en `v0.8.1`):** añadir el campo `"is_food": true | false` al contrato JSON y usar *placeholders* neutros en el *system prompt*; si `is_food` es `false`, el backend lanza `NotFoodInputError` (`400`) y muestra un aviso limpio sin crear ningún plato.
+
 ---
 
 ## Capítulo 5 — Cómo Defender Esto en una Entrevista DevOps / DevSecOps
