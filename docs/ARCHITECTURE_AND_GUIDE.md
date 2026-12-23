@@ -9,7 +9,7 @@ Guía completa, de principio a fin, para entender **al dedillo** qué tienes mon
 ## 1. Visión General: Qué Has Construido Hasta Ahora
 
 Has unido dos objetivos en un solo proyecto real a **coste 0 €**:
-1. **Un producto real útil cada día (`diet-tracker-api` v0.8.1):** app web/PWA **multiusuario privada** en producción 24/7 a coste 0 € donde cada persona tiene su propio perfil de salud (**Diabetes**, **Prediabetes**, **Pérdida de peso** o **Nutrición y macros**), sus propios objetivos diarios (calculados con **Gemini** o ajustados a mano) y su historial aislado. Permite describir comidas en texto natural o foto (**Gemini API** con cadena automática de *fallback* entre modelos y *guardrail* `is_food` anti-alucinaciones), alertas de pico de azúcar con detalle desplegable, calorías y macros, búsqueda por código de barras (**Open Food Facts**), persistencia dual (**SQLite** en local/`kind` y **PostgreSQL en Neon** vía `DATABASE_URL`), acceso seguro (`Usuario + PIN` con `scrypt` + `INVITE_CODE` + cookie `HttpOnly` HMAC-SHA256) y **CD automático a Render** en cada `git push` a `main`.
+1. **Un producto real útil cada día (`diet-tracker-api` v0.12.0):** app web/PWA **multiusuario privada** en producción 24/7 a coste 0 € donde cada persona tiene su propio perfil de salud (**Diabetes**, **Prediabetes**, **Pérdida de peso** o **Nutrición y macros**), sus propios objetivos diarios (calculados con **Gemini** o ajustados a mano) y su historial aislado. Permite describir comidas en texto natural o foto (**Gemini API** con cadena automática de *fallback*, *guardrail* `is_food` y **reconciliación aritmética determinista** desde ingredientes), **editar el peso en gramos de cada ingrediente** antes y después de guardar (`PATCH /api/v1/meals/{id}`), **exportar informes clínicos en PDF sin dependencias externas** (`GET /api/v1/reports/pdf`, hora local `Europe/Madrid` y texto 100 % legible para médicos u otros LLMs), búsqueda por código de barras (**Open Food Facts**), persistencia dual (**SQLite** en local/`kind` y **PostgreSQL en Neon** vía `DATABASE_URL`), acceso seguro (`Usuario + PIN` con `scrypt` + `INVITE_CODE` + cookie `HttpOnly` HMAC-SHA256 con expiración firmada) y **CD automático a Render** en cada `git push` a `main`.
 2. **Una arquitectura DevOps / DevSecOps empresarial en 3 repositorios:**
    - Clúster **Kubernetes (`kind`) de 2 nodos** con aislamiento estricto (`infra` vs `apps`).
    - **ArgoCD** instalado vía Helm en el nodo `infra`.
@@ -117,17 +117,18 @@ diet-tracker-api/
 │   ├── main.py                       # Endpoints FastAPI, middleware PIN/CSP/OWASP, validación MIME/5MB y PWA
 │   ├── services/
 │   │   ├── nutrition.py              # Reglas deterministas: carbs netos, carga glucémica y alerta de pico
-│   │   ├── gemini_nutrition.py       # Cliente HTTP a Gemini API (JSON estructurado + anti-prompt-injection)
-│   │   └── openfoodfacts.py          # Cliente asíncrono a Open Food Facts v2 (sin API key)
+│   │   ├── gemini_nutrition.py       # Cliente HTTP a Gemini API (JSON estructurado, reconciliación aritmética y anti-prompt-injection)
+│   │   ├── openfoodfacts.py          # Cliente asíncrono a Open Food Facts v2 (sin API key)
+│   │   └── pdf_report.py             # Generador PDF 1.4 puro Python (0 dependencias) para informes médicos y LLMs
 │   └── static/
-│       ├── index.html                # PWA editorial con pantalla de PIN (#pin-gate), cache-busting (?v=0.3.1) y 0 inline JS
-│       ├── styles.css                # Sistema de diseño neutro + regla [hidden] { display: none !important; }
-│       ├── app.js                    # Lógica cliente separada (auth/status, PIN login, fetch API, alertas, tema, SW)
-│       ├── sw.js                     # Service Worker (v4) para caché de shell e instalabilidad PWA
+│       ├── index.html                # PWA editorial con pantalla de PIN (#pin-gate), exportación PDF y 0 inline JS
+│       ├── styles.css                # Sistema de diseño neutro (light/dark), responsive móvil y <select> estilizado
+│       ├── app.js                    # Lógica cliente separada (auth, análisis IA, editor de gramos, PATCH pesos, PDF, SW)
+│       ├── sw.js                     # Service Worker (v13) para caché de shell e instalabilidad PWA
 │       ├── icon.svg                  # Icono vectorial de la PWA
 │       └── manifest.json             # Manifiesto PWA instalable en Android
 └── tests/
-    └── test_api.py                   # 10 tests automáticos con DI override (incluye PIN auth, PostgreSQL factory, CSP, SW, MIME)
+    └── test_api.py                   # Suite completa de tests unitarios, API, PDF, reconciliación y seguridad OWASP
 ```
 
 ### Repo 3: `gitops-harness` — https://github.com/DEVSusana/gitops-harness
@@ -255,14 +256,24 @@ flowchart LR
 - **Resiliencia con Gemini API (`app/services/gemini_nutrition.py`):**
   - Usa por defecto `gemini-3.1-flash-lite` con **cadena automática de *fallback*** (`gemini-3.1-flash-lite` → `gemini-2.5-flash` → `gemini-2.5-flash-lite` → `gemini-2.0-flash`) si un modelo responde `503`, `429` o `404`.
 
-### 4.7. Índice de Todas las URLs del Proyecto (Para Estudiar y Consultar)
+### 4.9. Hardening OWASP, Informes PDF Clínicos y Precisión Nutricional (`v0.9.0`–`v0.12.0`)
+
+- **Hardening de seguridad (`v0.9.0`):** expiración firmada en cookies de sesión HMAC-SHA256, *rate limiting* dual por IP y usuario contra fuerza bruta/spoofing de `X-Forwarded-For`, validación de *magic bytes* en subidas de fotos y errores `502` sanitizados sin filtrar detalles internos.
+- **Exportación a PDF sin dependencias (`v0.10.0`–`v0.11.0`, `app/services/pdf_report.py`):**
+  - Endpoint `GET /api/v1/reports/pdf?start_date=...&end_date=...` protegido por usuario (BOLA), con límite máximo de 90 días (OWASP API4) y `Cache-Control: no-store`.
+  - PDF 1.4 puro Python (sin `WeasyPrint` ni librerías C) con acentos en español (`WinAnsiEncoding`), hora local `Europe/Madrid`, exclusión del día actual incompleto en medias multi-día y texto 100 % seleccionable para revisión médica o contraste en otros LLMs.
+- **Reconciliación aritmética y edición de pesos por ingrediente (`v0.11.0`–`v0.12.0`):**
+  - Los totales del plato (gramos, calorías, macros e IG ponderado por carbs netos) se reconcilian deterministamente desde el desglose de ingredientes y se corrige automáticamente el convenio UE/EE.UU. (`carbs_g >= fiber_g`).
+  - La PWA permite ajustar el peso (`g`) de cada ingrediente tanto antes de guardar como en comidas ya registradas mediante `PATCH /api/v1/meals/{meal_id}` (con validación BOLA).
+
+### 4.10. Índice de Todas las URLs del Proyecto (Para Estudiar y Consultar)
 
 #### Tus repositorios y pipelines (GitHub)
 | Recurso | URL |
 | :--- | :--- |
 | **Plataforma / Infra / CI reutilizable** | https://github.com/DEVSusana/devops-platform-config |
 | **Actions de Plataforma (`platform-ci.yml`)** | https://github.com/DEVSusana/devops-platform-config/actions |
-| **Microservicio Diet Tracker (`v0.3.1`)** | https://github.com/DEVSusana/diet-tracker-api |
+| **Microservicio Diet Tracker (`v0.12.0`)** | https://github.com/DEVSusana/diet-tracker-api |
 | **Actions de Diet Tracker (CI → GHCR)** | https://github.com/DEVSusana/diet-tracker-api/actions |
 | **Imagen pública en GHCR** | `ghcr.io/devsusana/diet-tracker-api:latest` |
 | **GitOps Harness + Documentación** | https://github.com/DEVSusana/gitops-harness |
